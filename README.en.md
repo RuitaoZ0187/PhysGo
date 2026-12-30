@@ -4,45 +4,54 @@
 
 [简体中文](README.md) · A terminal AI harness for physics research · Linux x86_64 / WSL2 · [npm](https://www.npmjs.com/package/physgo)
 
-> The exponent shifts when I drop the smallest lattice size. Why did we decide to keep that point?
+PhysGo is a terminal app for physics research. It keeps the discussion, analysis scripts and results in the same project. You can run a calculation over SSH, check the fit against a paper and update the figures in Overleaf without leaving the terminal.
 
-Weeks later, you may remember the plot but forget which script changed the normalization or which fit you withdrew. Open the project in PhysGo and ask why you made that choice. Trace the discussion back to the script and raw data before spending another night of compute time.
+For a finite-size fit, the project record can include the sizes you used, why you changed the cutoff and which script produced the plot.
 
-**Give one agent a fresh look at the data and let another pick up at line ten of your derivation.** [Choose the context for each assignment](#subagents) so a reviewer can form an opinion before hearing yours. When logs start crowding out the physics, [compact older tool output first](#context-compaction) to make room for the assumptions and arguments that matter.
-
-Stay in the terminal to look up a paper, edit the code or [submit a job over SSH](#servers-and-overleaf). While it runs, open Chat to work through a competing explanation. Once the evidence holds up, edit the LaTeX and sync your figures and manuscript with Overleaf. You decide when to change course.
-
-[Install](#install) · [First study](#first-study) · [Research workflow](#research-workflow) · [Built-in skills](#built-in-skills) · [Research repository](#research-repository) · [Servers and Overleaf](#servers-and-overleaf) · [Commands and sidebar](#commands-and-sidebar) · [Subagents](#subagents) · [Context compaction](#context-compaction)
+[Install](#install) · [First project](#first-project) · [Research workflow](#research-workflow) · [Built-in skills](#built-in-skills) · [Research repository](#research-repository) · [Servers and Overleaf](#servers-and-overleaf) · [Commands and sidebar](#commands-and-sidebar) · [Subagents](#subagents) · [Context compaction](#context-compaction)
 
 ## Install
 
-**Linux x86_64 only.** On Windows, use a Linux distribution under WSL2. You need Node.js **22.19+** (24 LTS recommended), Python 3.10+, Bash, Git, GNU coreutils, findutils, tar, gzip and flock. The managed shell requires bubblewrap (`bwrap`) and working user namespaces. Configure your own model provider or local model.
+Run PhysGo from your project directory on Linux x86_64. On Windows, use a Linux distribution under WSL2.
 
 ```bash
 npm install -g physgo
 physgo
 ```
 
-Run these commands in your project directory. On first launch it unpacks the bundled runtime locally. The npm profile lives in `~/.local/share/physgo-agent/stable.npm/user/`. To upgrade, quit with `/quit` and run `npm install -g physgo@latest`. Removing the command with `npm uninstall -g physgo` preserves your profile and runtime cache. Check the version with `physgo --version` and the environment with `physgo doctor`.
+Requires Node.js 22.19+ (24 LTS recommended), Python 3.10+, Bash, Git, GNU coreutils, findutils, tar, gzip and flock. The managed shell also needs bubblewrap (`bwrap`) and user namespaces.
 
-## First study
+<details>
+<summary>Check the installation, update or uninstall</summary>
 
-Open a terminal in the folder where you want to work and run `physgo`. On your first visit, sign in with `/login` and choose a model with `/model`. Then tell PhysGo what you want to find out.
+The first launch unpacks the runtime. Settings and sessions live in `~/.local/share/physgo-agent/stable.npm/user/`.
 
-> Start a new project here. I want to understand why the fitted exponent changes when I drop the smallest lattice. Set up the research records, look through the data in this folder and suggest the simplest test we can run without new simulations.
+- Check the version with `physgo --version` and the environment with `physgo doctor`.
+- To update, exit with `/quit` and run `npm install -g physgo@latest`.
+- `npm uninstall -g physgo` removes the command and leaves your profile and runtime cache in place.
 
-PhysGo can handle project setup, including local Git initialization when needed. Review the proposed changes when prompted. If you already have a project, open it at the root and ask, “Where did we leave off? Show me the evidence behind the last fit.” For a quick question, paste a plot and ask about it without creating a project.
+</details>
 
-**Bring your Pi models and gateways.** PhysGo uses [`pi-ai`](packages/ai), the same model layer as Pi. Choose from the Pi models in this release’s catalog. For an OpenAI Chat Completions-compatible proxy, reuse its endpoint and model ID with `/login custom`. Use `/login custom vision` for models that accept images. Use HTTPS for remote gateways or a loopback address for a local server. PhysGo keeps its own credentials.
+## First project
+
+Use `/login` to connect a provider and `/model` to select a model. To start a project, describe the problem in your own words.
+
+> Set up a project here for my finite-size analysis. The fitted exponent shifts when I leave out the smallest lattice. Check the data in this folder before we run any more simulations.
+
+PhysGo shows the proposed files for review and can initialize Git if needed. For an existing project, start in its root and ask where you left off. You can also paste a plot and discuss it without creating a project.
+
+### Models and proxies
+
+PhysGo uses Pi’s [`pi-ai`](packages/ai) library and ships its own model catalog. If you use an OpenAI Chat Completions proxy with Pi, enter the same endpoint and model ID in `/login custom`. Use `/login custom vision` for image input. Remote endpoints require HTTPS. Local servers can use a loopback address. PhysGo stores its login settings separately from Pi.
 
 ## Research workflow
 
-**Does the exponent drift because of finite-size effects, or did the normalization change?** Start wherever the question takes you. The solid arrows show one path through a study. The dotted branches show where you might try a different method, revisit an assumption or stop for the day.
+For a fit that changes with the size cutoff, you might first check the normalization in both scripts. If the definitions differ, save the discrepancy and come back to the fit later. The dotted lines show a few of these detours.
 
 ```mermaid
 flowchart TD
     A["/wf-resume-work<br/>Recover the open question"] --> B["/wf-brain-storm<br/>Explore explanations"]
-    B --> C["/wf-discuss<br/>What would distinguish them?"]
+    B --> C["/wf-discuss<br/>Choose a test"]
     B -.-> L["Read papers or derive a limit"]
     L -.-> C
     C --> D["/wf-plan<br/>Design a fit-window test"]
@@ -56,31 +65,29 @@ flowchart TD
     class A,F handoff
 ```
 
-If the two scripts use different normalizations, pause the fit and return to the definition of the observable. You can save the discrepancy and both source locations now. Next time, `/wf-resume-work` gives you a place to start. Use `/resume` or `/search keyword` to revisit the conversation.
+Each command works on its own. Use `/resume` or `/search keyword` for the original conversation, and `/wf-resume-work` for the project handoff.
 
-Saving and acceptance are separate. When you are ready to assess a plan or phase, use `/state review` and confirm after checking the evidence. Run `/wf-health` at any point to check project records.
+Saving progress leaves acceptance open. Use `/state review` to check the evidence and confirm a plan or phase separately.
 
 ## Built-in skills
 
-Describe the check you want in ordinary language. Type `/skills` to see the available methods or `/help` for commands. These nine skills can work together on the same question.
+Describe the task in chat. Use `/skills` to browse the built-in methods and `/help` for commands.
 
-| When you need to… | Skill | Try asking… |
-| --- | --- | --- |
-| Revisit a claim | `literature` | Which version of the paper gives this exponent? Find the fit range in the original text. |
-| Reconcile two equations | `derivation` | Reproduce the derivation with our boundary conditions. Where do the two expressions first differ? |
-| Test the code | `computation` | Run the smallest system with a known answer before sweeping the fit window. |
-| Challenge the conclusion | `review` | What evidence would distinguish a normalization error from a finite-size correction? |
-| Use a cluster | `connectors` | Check the queue and compare job IDs with the receipts before proposing a resubmission. |
-| Write the result | `manuscript` | Revise the figure caption to state the size range and uncertainty. Check the LaTeX build. |
-| Keep a project convention | `project-state` | Record whether the observable is per site or per unit cell. |
-| Run an approved test | `run-plan` | Follow the approved budget. Flag any job whose submission status is uncertain. |
-| Hand off the study | `workflow` | Save the failed fit, why we withdrew it and which test to run next. |
+| Skill | Example |
+| --- | --- |
+| `literature` | Find the fit range in the paper and check whether it changed between versions. |
+| `derivation` | Repeat a derivation with periodic boundaries and identify the first term that changes. |
+| `computation` | Compare a small system with an exact solution before running a size sweep. |
+| `review` | Check whether the data rule out a finite-size correction. |
+| `connectors` | Match queue entries to submission receipts before resubmitting a job. |
+| `manuscript` | Add the fit range and uncertainty to a caption and compile the paper. |
+| `project-state` | Record which observables are normalized per site and which per unit cell. |
+| `run-plan` | Run an approved comparison within its compute budget. |
+| `workflow` | Record a withdrawn fit, the reason for withdrawing it and the next test. |
 
 ## Research repository
 
-> Save why we withdrew that fit and link the original script. Keep the open question about the smallest size. Leave out the terminal tests.
-
-PhysGo maintains the files as you work. Here is where to look if you want to inspect a native project. Discussion and plan numbers are independent.
+PhysGo adds files as the project develops. Each phase has its own `work/` directory. Discussions and plans have independent numbering.
 
 ```text
 my-study/
@@ -88,6 +95,7 @@ my-study/
 ├── STATE.md
 ├── CONTEXT.md
 ├── ROADMAP.md
+├── project/main.tex
 ├── phases/01-energy/
 │   ├── 01-01-DISCUSS.md
 │   ├── 01-01-PLAN.md
@@ -99,6 +107,7 @@ my-study/
 | --- | --- |
 | `state/state.json` | Structured state including project, current phase, selected findings, decisions, questions and tasks |
 | `STATE.md`, `CONTEXT.md`, `ROADMAP.md` | Current overview, handoff and phase roadmap. Preserve managed block markers when editing |
+| `project/main.tex` | Main LaTeX file, created when you start the manuscript |
 | `phases/` | Discussions capture sources and disagreements. Plans describe goals, methods, completion criteria and review scope |
 | `phases/01-energy/work/` | Phase-specific scripts, calculations, figures and checkpoints |
 | `records/R1.json` | A project evidence record. Keep links to the original data, scripts and counterevidence |
@@ -107,23 +116,23 @@ Existing `PhysGo/state.json` repositories keep their compatible layout, includin
 
 ## Servers and Overleaf
 
-### Check a run before resubmitting
+### SSH
 
-> Check the queue on cluster and read the last 30 lines of the run log. Show me failed jobs. Do not resubmit them.
+Use `/ssh` to check the OpenSSH aliases available in Linux or WSL2. The built-in status check runs `~/srvstatus.sh` on the remote host. Substitute your own alias for `cluster`.
 
-> Upload the script from phases/01-energy/work/ to cluster. Show the destination and submission command for review. When the job is done, download the results to that phase’s work directory.
+> Check the queue on cluster and the last 30 lines of the log for each failed job. Hold off on resubmitting.
 
-Open `/ssh` to check OpenSSH aliases in Linux or WSL2. PhysGo can check queues and job status, transfer files and submit jobs. Hosts using the built-in status check need `~/srvstatus.sh`. Review the host, paths, command and overwrite risk before confirming a transfer or remote change. Replace `cluster` above with your own SSH alias.
+PhysGo can upload scripts, submit jobs and download results into the phase directory. Check the host, paths, command and any files at risk of being overwritten before approving.
 
-### Send the revised figure to Overleaf
+### Overleaf
 
-> Compare main.tex and the figures with Overleaf. List files that would be added or overwritten. After I confirm, upload the manuscript and check the remote copy.
+Sign in and bind the manuscript folder to a project with `/overleaf`. Enter credentials in the sign-in dialog only.
 
-Use `/overleaf` to sign in and bind a project. Check the project ID and local manuscript folder. Keep credentials in the host sign-in screen. Ask for a diff before a push or pull. PhysGo checks the remote snapshot again before writing. A conflict stops synchronization until you resolve the differences.
+> Compare `project/main.tex` and the figures with Overleaf. Show me the files that would change before uploading.
+
+PhysGo checks the remote version again before writing. If the two copies conflict, synchronization stops so you can resolve the differences.
 
 ## Commands and sidebar
-
-“Compare the two fits first. Leave the plan unchanged.” Give instructions like this at any point. The commands below are shortcuts for tasks you want to start explicitly.
 
 | Workflow | Purpose |
 | --- | --- |
@@ -147,15 +156,17 @@ Use `/sidebar` to manage the panel, `Ctrl+O` to toggle process details, `/paste-
 
 ## Subagents
 
-**Who needs to know your hypothesis?** To reproduce a fit, a collaborator needs every detail of the original analysis. To spot something you missed, a reviewer might benefit from seeing the data first. PhysGo lets you choose what each agent brings into its own conversation. Try asking Main for two checks in parallel.
+Each subagent has its own conversation. When you delegate a task, you can choose how much of the main conversation it sees.
 
-> Give a Worker a `brief` with the fit formula, covariance matrix and exclusion rules. Vary only the smallest size in the fit and plot the exponent against that cutoff.
+For example, a colleague reproducing a fit needs the original settings. An independent reviewer may spot a problem more easily without seeing your interpretation. You can ask Main to run both checks in parallel.
+
+> Give the Worker the original formula, covariance matrix and exclusion rules (`brief`). Vary only the lower size cutoff and plot the fitted exponent against it.
 >
-> Start a fresh Reviewer with `clean`. Give it just the observable definition, raw data and error estimation method. Leave out my explanation. Ask which points deserve a closer look, then compare both reports.
+> Start a fresh Reviewer with `clean`. Pass the raw data, observable definition and error estimates. Ask which points need checking, without giving the reviewer my interpretation.
 
-With `clean`, the agent starts without the parent transcript. With `brief`, Main adds selected background. If your notation has changed three times over a dozen turns, use `fork` to let a Thinker continue the derivation. It inherits the completed turns of the parent conversation, excluding the turn in progress. Long histories and images add to the cost.
+Use `fork` when a Thinker needs the earlier steps of a derivation, including changes in notation. It carries over completed turns from the parent conversation. The current turn is excluded. Long transcripts and images add to the cost.
 
-Only Main can dispatch agents. It brings the results back together. Agents may share files, so start a fresh reviewer and specify the inputs carefully. An existing report could give away the expected answer. Workers can edit within their permissions. Assign different files to concurrent writers. Managed read-only tasks and independent reviews keep their restrictions.
+Only Main dispatches agents and collects their reports. A fresh conversation can still access shared files, including reports that reveal the expected answer. Specify the input files for an independent check. Workers can edit within their permissions, so assign separate outputs to parallel jobs.
 
 <details>
 <summary>Start, steer or stop an agent manually</summary>
@@ -173,15 +184,13 @@ Replace `reviewer-1` with the actual alias from the list.
 
 ## Context compaction
 
-**A thousand lines of logs, one correction. Which changes the conclusion?**
+Suppose the analysis script used the wrong normalization for `L = 8`. You withdrew the fit, but the raw measurement is still valid. Weeks later, a note saying “drop `L = 8`” would send the next analysis in the wrong direction.
 
-> I withdrew the fit that used the wrong normalization. The `L = 8` data point itself is fine.
+To keep more of the physics discussion in context, start with older tool output. `/compaction card preview` lists candidates such as long run logs. After review, `/compaction card confirm` replaces them in context with short records linked to the originals. The current exchange and recent tool calls stay in place.
 
-If the next summary says "exclude `L = 8`," every subsequent fit can go astray. PhysGo aims to keep the physics discussion intact for as long as possible. You can trim bulky older tool outputs first while keeping the current discussion and recent tool calls in view. Use `/compaction card preview` to see which old outputs could become short records with references to the originals. Apply the preview with `/compaction card confirm`.
+When the window fills, automatic compaction prepares a Working Checkpoint. It keeps track of assumptions, intermediate results, discarded approaches and open questions. Summaries can miss details. PhysGo can use `session_recall` to check the original correction in the current branch.
 
-As space gets tighter, automatic compaction prepares a Working Checkpoint. It separates assumptions and intermediate findings from discarded approaches and the reasons for dropping them. It also tracks open questions and pointers to the original messages. Summaries can miss a condition. Ask PhysGo to find the exact correction and check the units against the run log. The read-only `session_recall` tool can retrieve eligible messages from the current branch even after compaction.
-
-Compaction affects the working context. To carry the correction into a future study session, record it with `/wf-save-work` and return with `/wf-resume-work`.
+Use `/wf-save-work` to put that correction in the project record. Compaction alone leaves the project files unchanged.
 
 <details>
 <summary>Check usage and change compaction modes</summary>
@@ -191,9 +200,9 @@ Compaction affects the working context. To carry the correction into a future st
 
 </details>
 
-## Workspace and connectors
+## Workspace permissions
 
-Ordinary workspace edits can take effect directly. Keep important work under version control. Use `/permissions` to inspect or revoke session grants. Check targets, actions and scope before approving external writes, remote changes or job submissions. `/ssh` uses OpenSSH settings from the current environment, including Linux settings in WSL2. `/overleaf` manages sign-in and project binding. Check the local folder and remote diff first. Enter credentials only in host sign-in controls. Keep them out of conversations, project files and commits.
+PhysGo can edit ordinary workspace files directly. Keep important changes under version control. Review external writes and job submissions before approving. Use `/permissions` to inspect or revoke session grants.
 
 `--offline` restricts network tools. It does not isolate the process from the network. A remote model can still receive context. Check your model, tools and permissions before using sensitive material.
 
@@ -207,6 +216,6 @@ Use `/export session.html` or `/export session.jsonl` for a local copy in an aut
 
 `packages/cli` assembles the host and terminal. `contracts` defines interfaces, `runtime` coordinates execution, `features` implements research, permissions and agents, and `ui` provides terminal components. The source includes the required Pi kernel packages and a pinned model catalog. The distribution includes `manifest.json` and `sbom.json`.
 
-The PhysGo research workflow was inspired by [Get Physics Done (GPD)](https://github.com/psi-oss/get-physics-done). Its approach to planning and verification helped shape how PhysGo connects a research question to the evidence behind a result.
+The research workflow draws on [Get Physics Done (GPD)](https://github.com/psi-oss/get-physics-done), particularly its approach to planning research and checking results.
 
 Built on [Pi](https://github.com/earendil-works/pi). See [LICENSE](LICENSE), [licenses](licenses/) and [the Workflow engine notes](packages/features/workflow/owner/SOURCE.md) for component licenses and attribution.
