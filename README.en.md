@@ -6,11 +6,25 @@
 
 PhysGo brings models, terminal tools, research workflows and persistent project records into one interface. Use an ordinary directory to explore a derivation or inspect code, or keep a research project with traceable decisions. When you return weeks later, review the findings, limitations and open questions before deciding what to do next.
 
-[Install](#install) · [First study](#first-study) · [Research repository](#research-repository) · [Commands and sidebar](#commands-and-sidebar) · [Subagents](#subagents) · [Context compaction](#context-compaction) · [Build from source](#build-from-source)
+[Install](#install) · [First study](#first-study) · [Research repository](#research-repository) · [Servers and Overleaf](#servers-and-overleaf) · [Commands and sidebar](#commands-and-sidebar) · [Subagents](#subagents) · [Context compaction](#context-compaction) · [Build from source](#build-from-source)
 
 ## Install
 
 You need Linux x86_64, Node.js **22.19+** (24 LTS recommended), Python 3.10+, Bash, Git, GNU coreutils, findutils, tar, gzip and flock. The managed shell requires bubblewrap (`bwrap`) and working user namespaces. Configure your own model provider or local model.
+
+### Install with npm
+
+Use a user-writable npm prefix and check that the `physgo` command is free. This downloads the self-contained package from GitHub Releases.
+
+```bash
+npm install -g https://github.com/RuitaoZ0187/PhysGo/releases/download/v0.1.0/physgo-0.1.0.tgz
+physgo --version
+physgo doctor
+```
+
+Run `physgo` in your project. Substitute `physgo` for `physgo-stable` in the examples below. The first launch unpacks the embedded runtime locally. npm keeps a separate profile at `~/.local/share/physgo-agent/stable.npm/user/`. Remove the command with `npm uninstall -g physgo`. User data and the runtime cache remain.
+
+### Install from the Linux archive
 
 Download the [Linux x86_64 archive](https://github.com/RuitaoZ0187/PhysGo/releases/download/v0.1.0/PhysGo-0.1.0-linux-x86_64.tar.gz) and [SHA-256 checksum](https://github.com/RuitaoZ0187/PhysGo/releases/download/v0.1.0/PhysGo-0.1.0-linux-x86_64.tar.gz.sha256) into an empty directory. Alternatively, download and verify both in a Linux terminal.
 
@@ -67,9 +81,9 @@ my-study/
 ├── ROADMAP.md
 ├── phases/01-energy/
 │   ├── 01-01-DISCUSS.md
-│   └── 01-01-PLAN.md
-├── records/R1.json
-└── work/
+│   ├── 01-01-PLAN.md
+│   └── work/
+└── records/R1.json
 ```
 
 | Location | Contents |
@@ -77,11 +91,24 @@ my-study/
 | `state/state.json` | Structured state including project, current phase, selected findings, decisions, questions and tasks |
 | `STATE.md`, `CONTEXT.md`, `ROADMAP.md` | Current overview, handoff and phase roadmap. Preserve managed block markers when editing |
 | `phases/` | Discussions capture sources and disagreements. Plans describe goals, methods, completion criteria and review scope |
-| `records/`, `work/` | Evidence records and working artifacts. Findings should point back to data, scripts, plots or counterevidence |
+| `phases/01-energy/work/` | Phase-specific scripts, calculations, figures and checkpoints |
+| `records/R1.json` | A project evidence record. Keep links to the original data, scripts and counterevidence |
 
 Existing `PhysGo/state.json` repositories keep their compatible layout, including files such as `PhysGo/phases/01-energy/01-PLAN.md` and `01-DISCUSSION.md`. They can resume without migration. When both layouts are present, choose `physgo-stable --layout native` or `--layout legacy` for this launch. Add `--workflow read` for read-only workflow inspection.
 
 **Conversation, saving and acceptance are separate.** Sessions retain the exchange. Save Work records reviewed progress. Use `/state review` to choose a plan or phase, inspect evidence and confirm acceptance separately. A successful save does not validate a scientific claim.
+
+## Servers and Overleaf
+
+**Manage compute jobs over SSH.** Open `/ssh` to check OpenSSH aliases in Linux or WSL2. PhysGo can check queues and job status, transfer files and submit jobs. Hosts using the built-in status check need `~/srvstatus.sh`. Review the host, paths, command and overwrite risk before confirming a transfer or remote change. Replace `cluster` below with your own SSH alias.
+
+> Check the queue on cluster and read the last 30 lines of the run log. Show me failed jobs. Do not resubmit them.
+
+> Upload the script from phases/01-energy/work/ to cluster. Show the destination and submission command for review. When the job is done, download the results to that phase’s work directory.
+
+**Upload a manuscript to Overleaf.** Use `/overleaf` to sign in and bind a project. Check the project ID and local manuscript folder. Keep credentials in the host sign-in screen. Ask for a diff before a push or pull. PhysGo checks the remote snapshot again before writing. A conflict stops synchronization until you resolve the differences.
+
+> Compare main.tex and the figures with Overleaf. List files that would be added or overwritten. After I confirm, upload the manuscript and check the remote copy.
 
 ## Commands and sidebar
 

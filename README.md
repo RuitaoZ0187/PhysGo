@@ -6,11 +6,25 @@
 
 PhysGo 把模型、终端工具、科研工作流和长期项目记录放在一个界面里。你可以在普通目录里读代码、做推导，也可以为一项研究建立可追溯的记录。隔几周再回来，先看上次的结论、限制与未解问题，再决定要继续哪一步。
 
-[下载安装](#下载安装) · [第一次研究](#第一次研究) · [科研仓库](#科研仓库) · [命令与侧栏](#命令与侧栏) · [子代理](#子代理) · [上下文压缩](#上下文压缩) · [从源码构建](#从源码构建)
+[下载安装](#下载安装) · [第一次研究](#第一次研究) · [科研仓库](#科研仓库) · [服务器与 Overleaf](#服务器与-overleaf) · [命令与侧栏](#命令与侧栏) · [子代理](#子代理) · [上下文压缩](#上下文压缩) · [从源码构建](#从源码构建)
 
 ## 下载安装
 
 需要 Linux x86_64、Node.js **22.19+**（建议 24 LTS）、Python 3.10+、Bash、Git、GNU coreutils、findutils、tar、gzip 和 flock。受管 Shell 需要可用的 bubblewrap（`bwrap`）和用户命名空间。模型服务或本地模型需自行配置。
+
+### 用 npm 安装
+
+使用当前用户可写的 npm 全局目录，先确认没有同名的 `physgo` 命令。下列命令直接从 GitHub Releases 安装完整运行包。
+
+```bash
+npm install -g https://github.com/RuitaoZ0187/PhysGo/releases/download/v0.1.0/physgo-0.1.0.tgz
+physgo --version
+physgo doctor
+```
+
+在项目目录运行 `physgo` 即可。下文示例中的 `physgo-stable` 换成 `physgo`。首次启动会在本地解压内置运行包。npm 版使用独立档案 `~/.local/share/physgo-agent/stable.npm/user/`。用 `npm uninstall -g physgo` 卸载命令，保留用户数据和运行缓存。
+
+### 下载 Linux 压缩包
 
 直接下载 [Linux x86_64 运行包](https://github.com/RuitaoZ0187/PhysGo/releases/download/v0.1.0/PhysGo-0.1.0-linux-x86_64.tar.gz) 和 [SHA-256 校验文件](https://github.com/RuitaoZ0187/PhysGo/releases/download/v0.1.0/PhysGo-0.1.0-linux-x86_64.tar.gz.sha256)，放进同一空目录。也可在 Linux 终端一次完成下载与校验。
 
@@ -67,9 +81,9 @@ my-study/
 ├── ROADMAP.md
 ├── phases/01-energy/
 │   ├── 01-01-DISCUSS.md
-│   └── 01-01-PLAN.md
-├── records/R1.json
-└── work/
+│   ├── 01-01-PLAN.md
+│   └── work/
+└── records/R1.json
 ```
 
 | 位置 | 应该在这里找什么 |
@@ -77,11 +91,24 @@ my-study/
 | `state/state.json` | 项目、当前阶段、精选结果、决定、问题与待办的结构化状态 |
 | `STATE.md`、`CONTEXT.md`、`ROADMAP.md` | 当前研究概览、接续线索与阶段路线。编辑时保留受管区块标记 |
 | `phases/` | 讨论保留依据和分歧，计划列出目标、方法、完成条件及复核范围 |
-| `records/`、`work/` | 证据记录与工作产物。摘要应能指回原始数据、脚本、图表或反证 |
+| `phases/01-energy/work/` | 当前阶段的计算脚本、拟合结果、图表和检查点 |
+| `records/R1.json` | 项目级证据记录，保留原始数据、脚本和反证的出处 |
 
 已有 `PhysGo/state.json` 的项目继续使用兼容布局，例如 `PhysGo/phases/01-energy/01-PLAN.md` 和 `01-DISCUSSION.md`。无需为了恢复工作先迁移。两种状态并存时，用 `physgo-stable --layout native` 或 `--layout legacy` 明确选择本次入口。只检查项目可加 `--workflow read`。
 
 **对话、保存和验收是三件事。** 会话保留交流过程。Save Work 只将核对过的进展写入项目。验收另用 `/state review` 选择计划或阶段，检查证据后单独确认。保存成功不代表科研结论成立。
+
+## 服务器与 Overleaf
+
+**通过 SSH 管理计算任务。** 运行 `/ssh` 查看 Linux 或 WSL2 中的 OpenSSH 别名。可以巡检队列、查询作业状态、上传脚本、提交作业和下载结果。使用内置巡检时，服务器需提供 `~/srvstatus.sh`。传输或修改远端内容前，先核对主机、路径、命令和覆盖风险。把示例中的 `cluster` 换成自己的 SSH 别名。
+
+> 检查 cluster 的队列，读取运行日志最后 30 行，列出失败的作业，先不要重提。
+
+> 把 phases/01-energy/work/ 下的脚本上传到 cluster。先给我看目标路径和提交命令，确认后再执行。作业完成后，把结果下载到该阶段的 work 目录。
+
+**上传论文到 Overleaf。** 运行 `/overleaf` 登录并绑定项目，核对项目 ID 和本地稿件目录。凭据只在宿主登录界面输入。上传或拉取前可先比较差异。写入前会再次核对远端版本，发现冲突时暂停同步，等你处理差异。
+
+> 比较本地 main.tex 和插图与 Overleaf 的差异，列出将新增和覆盖的文件。我确认后再上传稿件，并回读核对远端版本。
 
 ## 命令与侧栏
 
