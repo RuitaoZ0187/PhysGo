@@ -1,0 +1,214 @@
+# roles.yml — PhysGo 子代理角色表（单一事实源）
+#
+# 这份文件同时是「人读的说明」和「机器读的配置」：派发插件（同目录 physgo-dispatch.js）读它，
+# CI 校验（scripts/physgo/dispatch-check.py）也读它。改路由 = 改本文件一处 +
+# 跑一次 `bash scripts/physgo/apply.sh --yes`（发布插件与角色表）。
+#
+# 纪律（免审批派发、并发预算、brief 四要素、physgo_return 信封等）见 docs/design/dispatch-spec.md。
+#
+# 设计要点（addendum-1：五槽）：
+#  - 角色是**槽位**，不是模型。槽位名（worker/thinker/reviewer/eyes/codex）与技能正文的
+#    引用永久稳定；换模型只改下面的 provider/model/reasoning_effort。
+#  - worker/thinker/reviewer/eyes 绑定 deepseek-flash；codex 走 openai-codex 外部路由。
+#    槽位之间真正的区别是用途、简报要求、纪律、叶子与否和闸，不是模型。
+#  - 技能正文与主会话 prompt 里**禁止出现模型 id**，只出现角色名。
+#  - 路由**不出现在工具参数里**（插件按本表解析），所以模型无法传错、也不会"漏传后静默继承"。
+#  - 叶子语义：rules.leaf_roles 列出的角色不得再派子代理。dsh 0.2.1 起没有创建期
+#    toolFilter，故叶子闸由**角色感知审批门**承担：派发时把 childId→slot 记入**进程内**
+#    映射；label 的 `[slot]` 前缀仅展示，不作为授权。门只认该映射，进程重启后为空 ⇒
+#    fail-closed（见 physgo-dispatch.js）。
+#    实测依据见 docs/design/dispatch-spec.md §2 与
+#    docs/design/evidence/V0104-PROBE-2026-10-19.md。
+
+version: 3
+
+# D29 通用软纪律与复用边界（notes；与 docs/design/dispatch-spec.md / 技能正文同口径）。
+# 软纪律不新增 deny/ask/强制上限，不改变既有 gate、并发、叶子、手动闸与 send_message D17 基线。
+notes:
+  - D29 四问：主会话直做是否更省/更准；派发能新增什么独立价值；最少必要角色/数量/轮次、为何不是更少；
+    预计代价与停止条件。成本/缓存/上下文分块只是次要考虑，正确性/安全/证据/隔离优先，不设固定分块大小/硬上限。
+  - 复用边界：派发前先检查已有可复用/可续谈 subagent；同一工作修订/追问/补证/闭环优先 send_message 复用本地角色；
+    最终 fresh 与 blind/audit/peer-review fresh seats 的独立性不可用复用或续谈替代；仅上下文过期/污染/超长、
+    角色不匹配、需全新独立视角、原 agent 不可用或用户要求新开才新建。
+  - 本地角色 worker/thinker/reviewer/eyes 可经 send_message 续谈（同进程或可核实跨进程/重启本地角色；默认 D17 基线，
+    不依赖受管 flags）；外部/manual-gate codex 禁借 send_message 续谈绕过手动闸逐次批准+文件清单，不缓存批准；
+    冲突须显式报告 + 安全替代/请求确认；具体约束层次与记录字段见技能/RUN-STATE（旧条目兼容）。
+
+# 子会话表面：插件注册在宿主级，因此任意会话（含子会话）都有这五个角色工具；
+# 子代理之间不再有"表面差异"这回事；叶子与旁路由角色感知审批门在每次调用时封堵。
+child_surface: host_registered
+background_mode: continuable
+
+roles:
+  - slot: worker
+    provider: deepseek-official
+    model: deepseek-flash
+    reasoning_effort: high
+    purpose: 干活
+    scope:
+      - 文献核查与调研（含 arXiv 检索类任务）
+      - 普通执行类工作
+      - 批量脚本与批量测试
+    brief_must_include:
+      - 目标
+      - 背景文件路径
+      - 约束
+      - 输出格式
+    notes:
+      - 数值计算类任务必须要求子代理先读工作目录或最近祖先的 LOGIC-MEMORY.md，
+        并遵守 phy-logic-memory 纪律（f90/data 只读、shellcp 唯一改参入口、
+        shelltotal 单入口不新建脚本）。
+
+  - slot: thinker
+    provider: deepseek-official
+    model: deepseek-flash
+    reasoning_effort: max
+    purpose: 深度思考
+    scope:
+      - 代码改动
+      - 推导与公式
+      - 复杂审查
+    brief_must_include:
+      - 目标
+      - 背景文件路径
+      - 约束
+      - 输出格式
+    notes:
+      - 待迁移：本槽位的自然归属是 deepseek-v4-pro。当前四个 DeepSeek 槽位
+        （worker/thinker/reviewer/eyes）统一绑定 flash；codex 独立走 openai-codex。
+        升级只需把本行 model 改掉并重新发布。
+
+  - slot: reviewer
+    provider: deepseek-official
+    model: deepseek-flash
+    reasoning_effort: max
+    purpose: 审察
+    scope:
+      - 红队与证伪
+      - 独立验证（verify-work 类）
+      - 内容语义对齐审查
+    brief_must_include:
+      - 待审对象路径
+      - 判定标准
+      - 失败时如何表态（fail-closed 三态）
+    notes:
+      - 审察者与 worker 物理同模型、纪律不同：审察者只出结论，不改被审对象。
+        同模型的代价是**同源复核**——挡得住可判定的错，挡不住共同的系统性盲点；
+        需要异源时改本行 model，或在报告里声明"同源复核"。
+
+  - slot: eyes
+    provider: deepseek-official
+    model: deepseek-flash
+    reasoning_effort: high
+    purpose: 识图（仅 worker 视觉失败时 fallback）
+    scope:
+      - 图像与 PDF 渲染页的视觉核对
+    brief_must_include:
+      - 图像路径（必须是双方都可见的路径——注意 /tmp 是每个调用独立的，
+        跨调用传图必须落在工作区内）
+      - 要看什么
+      - 回报格式
+    notes:
+      - 已实测：deepseek-flash 可经 read_image 完成识图（2026-09-10）。
+      - **fallback 语义**（权威：docs/design/v1.0.0-addendum-1.md §7）：仅在 worker 的视觉
+        核对失败时，主会话才派 eyes；不默认并行、不进入 run-plan 主循环。eyes 只做视觉
+        核对，不改代码、不写结论、不写 assessment。
+
+  - slot: codex
+    provider: openai-codex
+    model: gpt-6.3-astra
+    reasoning_effort: high
+    # per-call 覆盖白名单（仅 codex）：模型 → 允许的 reasoning_effort 列表。
+    # 派发时子代理由主会话按用户指定的 "<model>+<effort>" 传 subagent_codex 的
+    # model / reasoning_effort 参数；非法值在 startActivation 前 fail-loud 并列出可用值，
+    # 不静默回退。默认 model/effort 必须在本白名单内（插件加载期校验）。
+    # 别名与 effort 以**宿主实际可执行的能力**为准：本机 `openai-codex` 由
+    # dsh-llm-pi-ai 提供，THINKING_LEVELS 只到 `max`（low/medium/high/xhigh/max）；
+    # Codex CLI 的 `ultra` 在本机 0.3 路由不可执行，不能写进白名单。
+    # 每个模型列出宿主可执行的全部档位，不再人工收窄成 high/xhigh。
+    # 新增模型只改这一处 + apply.sh + 重启 dsh。
+    allowed_models:
+      gpt-6.3-astra: [low, medium, high, xhigh, max]
+      gpt-6.2-sol: [low, medium, high, xhigh, max]
+      gpt-6-astra: [low, medium, high, xhigh, max]
+      gpt-6.2-astra: [low, medium, high, xhigh, max]
+    manual_gate: true
+    purpose: 跨模型独立复核
+    scope:
+      - 盲推与第二意见
+      - 审稿 panel 的异源席位
+      - 红队/反例检查
+    brief_must_include:
+      - 目标
+      - 背景文件路径
+      - 约束
+      - 输出格式
+    notes:
+      - **手动闸**：顶层每次派发都要用户逐次批准（ask）；子会话/无审批面一律 deny。
+        不批量预授权、不自动重试、不进入 run-plan 的自动派发链。
+      - **send_message 续谈**：外部/manual-gate codex 禁止借 send_message 续谈绕过逐次
+        批准与文件清单（插件 deny `manual_gate_continuation_forbidden`）；如需同任务追问，
+        必须作为**新的一次派发**重新获用户逐次批准并重列允许发送的文件清单；不缓存批准。
+      - 外部 provider 路由；默认只读。发送文件前由主会话列出清单，未发表数据/密钥
+        必须用户当次明确同意。
+      - 一次性第二意见：结论只作证据，由 reviewer/主会话裁决，不写 acceptance；不得
+        用 send_message 续谈绕过手动闸。
+
+# 规则
+rules:
+  # 技能正文引用角色时只写角色名或工具名，不得写模型 id。
+  no_model_ids_in_skills: true
+
+  # 派发准入（2026-11-07 起）：顶层不再人工批准（goal 与否都一样）。
+  # 角色工具、裸 subagent / subagent_fork 都可直接调；裸入口仅在角色工具不可用/派发失败时兜底。
+  # 真正的闸门 = dsh 宿主的 subagent.maxActiveSubagents（硬上限）+ leaf_roles（嵌套/叶子封堵）。
+  #
+  # 并发：硬上限由 dsh 宿主执行（0.3.0-rc.1 默认 8/树，startActivation 内原子预留）；
+  # 本值只是插件派发前预检的软上限（实际生效 = min(本值, 宿主上限)）：
+  #   - 本值调大不会突破宿主上限；调小则插件会先于宿主 deny；
+  #   - 0 = 插件不额外限制（仍受宿主上限约束）。
+  # 插件不预占、不维护 pending 账本；到顶时提前 deny，或由宿主以 ACTIVATION_LIMIT_REACHED 拒绝。
+  max_subagents: 24
+
+  # 修订轮次：用 send_message 续谈同一个 continuable 子代理，不新开。
+  # 适用：本地角色（worker/thinker/reviewer/eyes；同进程或可经宿主 runtime/稳定
+  # childId/角色元数据核实的跨进程/重启本地角色）。外部/manual-gate codex 不适用：
+  # send_message 对 codex 返回 manual_gate_continuation_forbidden（须重新派发 +
+  # 用户逐次批准 + 文件清单）；无法核实/未知/可能外部目标返回 target_unverified；
+  # 非 child 目标（父/用户/自身回传等）不拦截。未验证目标/树边界标 procedural。
+  revise_via: send_message
+
+  # 可选受管能力 flags（默认 false；**关闭不改变 D17 send_message 基线**：
+  # 本地角色持续畅通（含可核实跨进程/重启本地角色），外部 manual-gate codex 仍拒绝，
+  # 非 child 不拦截，仅无法核实/未知目标 target_unverified）。
+  # 启用任一能力须 Part3 C2 真实宿主探针 pass + 用户逐项批准 + 禁用回归证据在档；
+  # 探针失败/无法判断/未批准 → 保持 false、关闭对应能力、标 procedural。
+  managed_brief: false
+  strict_target_matrix: false
+
+  # 叶子角色：其子代理不得再派子代理。
+  # 手段（2026-10-19 起）= **角色感知嵌套门**：dsh 0.2.1 移除了创建期 toolFilter
+  #   （SubagentStartRequest 不再有该字段，fresh child 的 composition 只有 agentPreset），
+  #   所以不能再靠"子代理工具面里看不到派发入口"来保证叶子不可再派。
+  #   - 插件派发时把 childId -> slot 记入**进程内**映射；label 的 `[slot]` 前缀仅展示；
+  #   - 门只认该映射；end 不清理以支持同进程 send_message 续谈；跨进程重启为空 ⇒ fail-closed；
+  #   - 叶子调用方：一切派发入口 deny；非叶子调用方：只放行叶子目标；未知来源：fail-closed；
+  #   - 旁路名单（subagent / subagent_fork / workflow / ralph）在子会话里一律 deny：
+  #     workflow（PTC）也能启动子代理，不能再依赖 toolFilter 把它从工具面裁掉；
+  #   - 顶层所有入口（角色工具/裸入口/workflow/ralph）都不弹审批，但受 max_subagents 约束。
+  # 历史教训（2026-10-12）：0.2.0 的 toolFilter 名单必须与当次工具面交集，否则 restrict()
+  #   对未注册名字 fail-loud ⇒ worker/eyes 全灭。0.2.1 直接移除了该 API，故本轮退役名单。
+  leaf_roles: [worker, eyes, codex]
+  leaf_gate: role_aware_nested_gate_plus_concurrency_budget
+
+  # 回报必须遵守 physgo_return 信封；产物落盘（child-artifact-gate）后才算完成。
+  # 两者由插件**逐次注入子代理简报**（2026-09-11 审查 P1-06：此前只是声明，运行时没读）。
+  report_envelope: physgo_return
+  child_artifact_gate: true
+
+  # 子会话审批策略被 dsh 硬钉为 never（dsh-subagent captureDelegatedPolicyOverrides）。
+  # 因此闸门只能设在主会话派发之前，子代理永远无法回头向用户提问或申请放行。
+  # 推论：门是子会话里**全部**派发入口（角色工具 + subagent / subagent_fork /
+  # workflow / ralph）的唯一执行期封堵点（0.2.1 已无创建期 toolFilter），所以它
+  # **无条件注册**；顶层的门只做并发预算（不再 ask），子会话的门做嵌套/叶子封堵。
+  gate_location: parent_session

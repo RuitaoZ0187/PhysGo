@@ -1,0 +1,37 @@
+export {
+	BACKGROUND_FEATURE_ID,
+	type BackgroundFeature,
+	type BackgroundFeatureOptions,
+	createBackgroundFeature,
+	DEFAULT_BACKGROUND_JOB_TIMEOUT_MS,
+} from "./feature.ts";
+export {
+	type BackgroundDetachedDescriptor,
+	type BackgroundDetachedRecord,
+	type BackgroundJob,
+	type BackgroundJobStatus,
+	BackgroundManager,
+	type BackgroundManagerOptions,
+	type BackgroundNotificationSink,
+	type BackgroundOwnerInfo,
+	type BackgroundRunner,
+	type BackgroundRunnerOptions,
+	type BackgroundRunOutcome,
+	type BackgroundStartMeta,
+	type BackgroundStopReason,
+	jobLabel,
+	type RemoteJobObservation,
+} from "./manager.ts";
+export {
+	BACKGROUND_TOOL_DESCRIPTION,
+	BACKGROUND_TOOL_NAME,
+	BACKGROUND_TOOL_PARAMETERS,
+	type BackgroundDetachedResult,
+	type BackgroundDetachedRunOptions,
+	type BackgroundRunCommand,
+	type BackgroundRunDetached,
+	type BackgroundToolInput,
+	type BackgroundToolOptions,
+	createBackgroundToolRegistration,
+	parseBackgroundInput,
+} from "./tool.ts";

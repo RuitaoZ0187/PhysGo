@@ -1,0 +1,195 @@
+{
+  "schema_version": 1,
+  "skills": [
+    {
+      "name": "phy-add-phase",
+      "description": "Add or insert a research phase with typed metadata — delegates to physgo phase add/insert (docs/+work/ skeleton plus .physgo-phase.json type write). Use when the main chain needs a new phase; plan-phase and reset-phase own planning and deletion.",
+      "family": "workflow"
+    },
+    {
+      "name": "phy-brain-storm",
+      "description": "Open-design discussion entry for ideas, directions, and option choices that no existing workflow owns. Runs a scaled quick/standard/deep discussion, writes DISCUSSION-YYYY-MM-DD.md (draft by default), and hands the decision to the matching plan skill. Does not implement, write code, create projects, or write PLANs.",
+      "family": "workflow"
+    },
+    {
+      "name": "phy-citation-audit",
+      "description": "Audit citation-path integrity for survey candidates, manuscripts, and phase reports in bib and inline modes at traceability or strict strictness — L1 identifier existence and correct-paper matching (DOI/arXiv/PubMed/ISBN, distinguishing 404 from wrong-paper), L2 bibliographic fields, L3 in-text/bib/reference-library consistency (missing/orphan/inline), L5 format and version, plus TeX cite/bibitem/label/href/url/hyperref ordering and PDF link counts. L4 content appropriateness is delegated to phy-reference-review; this skill never judges whether a source supports a sentence.",
+      "family": "literature"
+    },
+    {
+      "name": "phy-code-execute",
+      "description": "Execute an approved CODE-PLAN one chunk at a time with minimal diffs and failing-check-first verification, logging each chunk and its fresh evidence in CODE-LOG.md and closing out per criterion with HANDOFF.md; includes a built-in --debug mode (symptom, minimal reproduction, layered hypotheses, experiments, root cause, fix, regression) for wrong results, crashes, or memory blowups. Use after a CODE-PLAN is approved, or when continuing the next code chunk or debugging a numerical result. Excludes planning, code review, and phase acceptance.",
+      "family": "numerical"
+    },
+    {
+      "name": "phy-code-plan",
+      "description": "Turn a code goal (feature, port, refactor, performance, bugfix) into an approved, testable CODE-PLAN with a Function Contract, a physics-literature-code three-way map, an unknown/decision ledger, fidelity and minimal-change contracts, a verification plan, resource feasibility, chunks, and stop/NO-GO rules; records explicit user approval and phase-PLAN criterion alignment before implementation. Use when changing, porting, or restructuring code, or when defining the code contract first. Excludes brainstorming, derivation planning, phase planning, and code review.",
+      "family": "numerical"
+    },
+    {
+      "name": "phy-code-review",
+      "description": "Review a CODE-PLAN (--plan) or a code diff (--code) for function fidelity, physics-literature-code mapping, unknown/decision handling, plan-code drift, minimality and anti-defensive changes, evidence validity, and resource feasibility; writes CODE-REVIEW.md and the final assessment, supports an optional --codex cross-model second opinion as evidence only, and --accept-gaps is the only way to turn user-accepted gaps into pass. Use for plan review, diff review, or explicit gap acceptance. Excludes manuscript/paper review and literature review.",
+      "family": "numerical"
+    },
+    {
+      "name": "phy-content-review",
+      "description": "跨工件内容语义对齐审查（只读）：审计 project contract、state/STATE.md、CONTEXT、ROADMAP/OVERLEAF/SERVERS 与 phase PLAN/CONTEXT/SUMMARY、status evidence 的角色感知语义一致性，产出带引用证据的分叉清单（【内容对齐建议】块）与路由/建议，不直接写文件、不写 attestation/acceptance；修正由用户逐项确认后交对应 owner/save-work 执行并复验；绝不静默改写历史、证据、已接受结论或 PLAN 意图。",
+      "family": "workflow"
+    },
+    {
+      "name": "phy-deep-review",
+      "description": "Deep review in two modes — survey (strict 3-gate depth/relevance/insight review of work/candidates/literature-survey.{tex,bib}, numeric spot-checks, delegated citation audit, assessment write) and single (explicitly downgraded, read-only single-reviewer precheck of a PhysGo/project/ manuscript for claim discipline, novelty, argument chain, data/figure/abstract consistency, limits, competing explanations, venue fit, and steelman rejection). Single writes PhysGo/project/deep-review-YYYY-MM-DD.md, writes no assessment, is NOT a referee report or peer-review seat report, and never writes acceptance; submission peer review belongs to phy-peer-review.",
+      "family": "literature"
+    },
+    {
+      "name": "phy-deficiency",
+      "description": "Record a PhysGo/LLM deficiency or capability gap with evidence into PhysGo/DEFICIENCIES.md — one question at a time, dedupe by fingerprint, user confirms the entry, attribution stays unknown. Use when work was wrong or incomplete, the user says 工作不到位/没做对/重做/这步不对, or a capability gap should feed the next PhysGo upgrade; writes only the ledger, never state/assessment.",
+      "family": "workflow"
+    },
+    {
+      "name": "phy-derivation-execute",
+      "description": "Use when an approved physics derivation brief is ready; derive block by block with per-step algebraic, dimensional, and physical checks, hand-computable examples, and checkpoints every 3-4 steps, writing <NN-MM>-DERIVATION-LOG.md and candidates/derivation-*.tex. Refuses to start without an approved brief and never writes pass or acceptance; excludes planning, standalone audits, and proof red-teaming.",
+      "family": "derivation"
+    },
+    {
+      "name": "phy-derivation-plan",
+      "description": "Use when a derivation needs its physics question, starting point, conventions, or route settled before algebra; produce an approved <NN-MM>-PHYSICS-BRIEF.md with load-bearing choices, preregistered branches, and blind-projection boundaries, and write no formal algebra or candidates. Excludes phase planning and open brainstorming.",
+      "family": "derivation"
+    },
+    {
+      "name": "phy-derivation-review",
+      "description": "Use when a physics derivation needs independent reproduction, a physics-first audit, or theorem red-teaming; run blind/audit/phase-proof mode, write BLIND/AUDIT/proof artifacts and the final three-state assessment, never acceptance, and do not support manuscript packages. Excludes manuscript review and standalone literature review.",
+      "family": "derivation"
+    },
+    {
+      "name": "phy-health",
+      "description": "项目健康检查：跑 physgo health 逐项转表格 + Overall（默认只读）；--fix 先经确认，只修 state.json 权威的可自动修复项。触发：体检/修复需求；类型元数据缺失、SUMMARY 分叉等报告项只报告不自动修。",
+      "family": "ops"
+    },
+    {
+      "name": "phy-help",
+      "description": "physgo 命令索引 + 激活 skill（/phy:*）分组使用指南。触发：命令/skill 用法查询；只回所请求的帮助文本，不加项目分析或下一步评论。",
+      "family": "ops"
+    },
+    {
+      "name": "phy-literature-check",
+      "description": "One-shot arXiv timeliness check for a physics topic (new papers, retractions, contradictions; default window last 4 weeks), dispatching the internal literature-search agent. Reports findings and hands off for decision.",
+      "family": "literature"
+    },
+    {
+      "name": "phy-literature-search",
+      "description": "Internal arXiv search agent — parse the search demand, run parallel searches, classify findings into six categories, and write an ARXIV-SEARCH report with add-to-library recommendations into the hosting phase work dir. Not user-invocable.",
+      "family": "literature"
+    },
+    {
+      "name": "phy-literature-write",
+      "description": "综述前端；literature phase 调研输入与综述结构，通用写作/审查委托 writing-kit + phy-tex-write，3-gate 审查交 phy-deep-review --mode survey；只出候选，不写 docs、不直接 promote。",
+      "family": "literature"
+    },
+    {
+      "name": "phy-logic-memory",
+      "description": "Scan a simulation working directory to generate or update LOGIC-MEMORY.md, separating parameter entry points (MODIFY HERE) from read-only logic and documenting dangerous operations with pre-run safety checks. Never runs the simulation or edits user code.",
+      "family": "numerical"
+    },
+    {
+      "name": "phy-new-project",
+      "description": "Initialize a physics research project (standard roadmap-driven or free flat phases) via physgo project init, then construct and validate the contract. Use outside a PhysGo project; does not create phases or run research.",
+      "family": "workflow"
+    },
+    {
+      "name": "phy-overleaf",
+      "description": "旧 Python 连接器已退役。请在 PhysGoAgent 中使用 /overleaf 和内置 TypeScript 连接器。",
+      "family": "ops"
+    },
+    {
+      "name": "phy-peer-review",
+      "description": "Submission peer review (referee/panel), the sole entry point for reviewing a manuscript package. Reads PhysGo/review/REVIEW.md plus PhysGo/review/rounds/<round>/inputs/ (and the prior round RESPONSE-MATRIX/DECISION for carry-over) inside an isolated staging workspace, runs fresh-context seats (reader/literature/math/physics/significance) with quorum, quote-verified findings, theory audit, defence and adjudication, and writes REFEREE-REPORT/DECISION/RESPONSE-MATRIX (advisory; acceptance:false). Does not read project data, phases, state.json, code, CONTEXT or old reviews; it is not phy-deep-review (single-reviewer --single precheck) and not phy-tex-review (document QA).",
+      "family": "manuscript"
+    },
+    {
+      "name": "phy-plan-phase",
+      "description": "Draft the typed intent-oriented PLAN (0X-PLAN.md with typed A-sections, declaration line, and judgeable completion criteria) through a discussion-review-write loop with user confirmation. Does not judge completion; execution detail stays out of the PLAN.",
+      "family": "workflow"
+    },
+    {
+      "name": "phy-reference-add",
+      "description": "Batch-add papers to the project reference library — download TeX source, create <key>/ and write notes.md from actual reading, then present the batch review plan to the user for one explicit confirmation before dispatching per-paper content review (review-YYYY-MM-DD.md); re-confirm on task change or new papers. Never writes index.md or ref.bib; phy-reference-manage is the single writer that rebuilds index.md and syncs ref.bib after user confirmation.",
+      "family": "literature"
+    },
+    {
+      "name": "phy-reference-manage",
+      "description": "Manage the project reference library — list, search, status tracking, ref.bib sync (physgo local skill)",
+      "family": "literature"
+    },
+    {
+      "name": "phy-reference-review",
+      "description": "Verify that statements about papers are supported by the actual source — accepts bib keys and inline author-year/DOI/arXiv citations; every assertion needs a section/equation/table/figure/page locator and numeric claims must land on a specific Table/Figure; covers the reference library, survey candidates, project manuscripts, and phase reports with four-state verdicts (supported / partially supported / unsupported / not found) plus severity. Read-only by default; candidate drafts may be fixed directly, formal drafts need user confirmation; format and link integrity are delegated to phy-citation-audit.",
+      "family": "literature"
+    },
+    {
+      "name": "phy-reset-phase",
+      "description": "Delete or revise a phase — deletion on explicit user request (physgo phase remove, recycle bin first), revision via the reopen chain (PLAN append, status stale marking, context reopen). Closeout and re-acceptance belong to save-work.",
+      "family": "workflow"
+    },
+    {
+      "name": "phy-resume-work",
+      "description": "Cross-session resume entry — read the loader resume view (CONTEXT history first, then position), confirm the starting point, dirty-mark the session, and resume work. In-session views belong to progress; saving to save-work.",
+      "family": "workflow"
+    },
+    {
+      "name": "phy-run-plan",
+      "description": "以 phase PLAN 的 NN-MM 小节为 goal 的双会话编排入口。只认 phase PLAN + 可选同名 CODE-PLAN 或 PHYSICS-BRIEF；从磁盘恢复基线，派发 thinker/worker 执行、reviewer 独立复核，串行写 RUN-STATE 与 RUN-REPORT，止于交付验收（awaiting_acceptance），不做项目 acceptance，resume 不读 DEFICIENCIES.md。",
+      "family": "workflow"
+    },
+    {
+      "name": "phy-save-work",
+      "description": "Sole save point and main-chain closeout — patch state/STATE.md, append CONTEXT.md, and via a human-gated block record content-review attestation and close plans through close_plan/finalize_review_and_close (durable close WAL + append-only close_history), execute promote and controlled archive via Part6 physgo archive (read-only preview then user approval; no direct archive move), and clear session.dirty (expected_revision CAS). Use after a work stretch; divergence repair belongs to sync-state.",
+      "family": "workflow"
+    },
+    {
+      "name": "phy-show-phase",
+      "description": "Dual-mode read-only inspector — deep single-phase view (artifacts, typed plan status, results with evidence) or whole-project review for revision and manuscript writing. Output is dialogue-only; changes go through reset-phase.",
+      "family": "workflow"
+    },
+    {
+      "name": "phy-ssh-check",
+      "description": "服务器计算状态巡检：srvstatus.sh 实测提取 + SERVERS.md 建议 diff + 简报（真只读限 RW-01..RW-08，不含 df/du；procedural 边界）。触发：查看服务器计算状态；服务器清单由 SERVERS.md 拓扑表驱动（模板占位 + 首建引导），正文零服务器硬编码；SERVERS.md 写经 owner/physgo server update-md 的 canonical D37 在用户确认后自动安全写，解析失败/并发冲突停报。",
+      "family": "ops"
+    },
+    {
+      "name": "phy-suggest-next",
+      "description": "Present the engine's machine-judged next action (physgo suggest-next) with bindings and type-aware skill pointers. Suggests only; never executes and does not scan work/ for closeout hints.",
+      "family": "workflow"
+    },
+    {
+      "name": "phy-sync-state",
+      "description": "Reconcile diverged STATE.md and state.json with state.json authoritative — rebuild the five machine regions (Current Position + four list sections) via physgo state rebuild-mirror, then revalidate; legacy prose in machine regions is reported, never silently deleted (one-time --migrate-legacy backs originals into a report). Phase machine-metadata divergence is only reported and routed to health.",
+      "family": "workflow"
+    },
+    {
+      "name": "phy-tex-review",
+      "description": "通用 document QA（document / manuscript 两模式，只读默认）— 版本绑定、编译-修复、确定性 lint、版面诊断、语言/记号/AI 味与机械可追溯；引用/链接与语义委托 phy-citation-audit / phy-reference-review。不判物理正确性、不做翻译、不写 acceptance、不做深度审稿（phy-deep-review）。",
+      "family": "manuscript"
+    },
+    {
+      "name": "phy-tex-translate",
+      "description": "Translate the Chinese manuscript PhysGo/project/main.zh.tex into the English derived manuscript PhysGo/project/main.tex (manuscript only) through literal → academic → optional polish passes, maintaining a section-level translation ledger (fresh/stale/missing/conflict/restructured/manual), a terminology ledger with 100% mandatory-term hits, and hard invariants (formula environments, cite/ref/eqref/label/autoref keys, numbers/units/errors/dataset/model/algorithm/code identifiers, table shape, section order, no added content, escaping). Stops on structure drift or conflicts; never edits the Chinese source and never reviews physics, language quality, or peer review.",
+      "family": "manuscript"
+    },
+    {
+      "name": "phy-tex-write",
+      "description": "General Chinese-TeX writing entry in four modes — report (phase/analysis/benchmark/technical), tutorial, note, and manuscript (Chinese master under PhysGo/project/) — with quick/standard/deep tiers. Reads materials, runs a 3–5 question intake, writes a brief behind an approved-status gate, drafts section by section, then compiles and self-reviews structure/completeness/notation/language/layout. Not responsible for English translation (phy-tex-translate), manuscript final review (phy-tex-review), the survey pipeline (phy-literature-write), or formal docs promote (phy-save-work).",
+      "family": "manuscript"
+    },
+    {
+      "name": "phy-update",
+      "description": "本体更新通道：签名 tag 拉取 + 版本化 staged install（原子切换，失败保持旧版本）+ health 验证闭环。触发：发布源有更新/手动检查更新；不运行任何官方重装命令。",
+      "family": "ops"
+    },
+    {
+      "name": "phy-verify-work",
+      "description": "Contract-level independent verification — derive check items from the project contract and PLAN completion criteria, draft evidence into work/reviews/<NN>-VERIFY-DRAFT.md, and write plans.<id>.assessment. Never writes acceptance or judges completion.",
+      "family": "workflow"
+    }
+  ]
+}

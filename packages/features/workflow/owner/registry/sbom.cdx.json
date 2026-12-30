@@ -1,0 +1,152 @@
+{
+  "bomFormat": "CycloneDX",
+  "specVersion": "1.4",
+  "serialNumber": "urn:uuid:b5beb91d-0b1b-502c-b54f-ed5eea346752",
+  "version": 1,
+  "metadata": {
+    "timestamp": "2026-12-03T15:08:53Z",
+    "component": {
+      "type": "application",
+      "name": "physgo",
+      "version": "1.1.0"
+    }
+  },
+  "components": [
+    {
+      "type": "library",
+      "name": "requests",
+      "version": "2.34.0",
+      "purl": "pkg:pypi/requests@2.34.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "917520a21b767485ce7c588f4ebb917c436b24a31231b44228715eaeb5a52c60"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "beautifulsoup4",
+      "version": "4.11.1",
+      "purl": "pkg:pypi/beautifulsoup4@4.11.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "58d5c3d29f5a36ffeb94f02f0d786cd53014cf9b3b3951d42e0080d8a9498d30"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "websocket-client",
+      "version": "1.9.0",
+      "purl": "pkg:pypi/websocket-client@1.9.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "af248a825037ef591efbf6ed20cc5faa03d3b47b9e5a2230a529eeee1c1fc3ef"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "python-dateutil",
+      "version": "2.8.2",
+      "purl": "pkg:pypi/python-dateutil@2.8.2",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "961d03dc3453ebbc59dbdea9e4e11c5651520a876d0f4db161e8674aae935da9"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "certifi",
+      "version": "2026.10.18",
+      "purl": "pkg:pypi/certifi@2026.10.18",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "73191c47aaa79da394e8fee2dbc2ec827432cab56311122c9e47abf79e390f62"
+        },
+        {
+          "alg": "SHA-256",
+          "content": "b9995d97b64d0431a5af837d8ca8cd6238104d1f319f04bd93ea43124d6c861e"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "charset-normalizer",
+      "version": "3.5.1",
+      "purl": "pkg:pypi/charset-normalizer@3.5.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "96eefc178f8636b9c760c5829345307fd81cfae9ab1e80997dbddeb0f54ee9a3"
+        },
+        {
+          "alg": "SHA-256",
+          "content": "c7b742bf31c88566b4bb6335a7f393bb322e580b6bb98df7bd0c25e6e3519ce8"
+        },
+        {
+          "alg": "SHA-256",
+          "content": "b9af956078716df40d985fb0dfeb2c2120c5ca92ba4ff4b388acfd01cdc14d08"
+        },
+        {
+          "alg": "SHA-256",
+          "content": "62b55f6722735a6c472f88361cde6640608773d9443cebdbb51abf436a1fcdd3"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "idna",
+      "version": "3.19",
+      "purl": "pkg:pypi/idna@3.19",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "815e7be7a7806d54abb586dc943addc79e8b2ee16915059658cbeff4b1b43bf4"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "six",
+      "version": "1.17.0",
+      "purl": "pkg:pypi/six@1.17.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "soupsieve",
+      "version": "4.1.1",
+      "purl": "pkg:pypi/soupsieve@4.1.1",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "8ff3422dab0b720fb667ee79864d80531a0e57994a13eb701697719ffcb751f6"
+        }
+      ]
+    },
+    {
+      "type": "library",
+      "name": "urllib3",
+      "version": "2.8.0",
+      "purl": "pkg:pypi/urllib3@2.8.0",
+      "hashes": [
+        {
+          "alg": "SHA-256",
+          "content": "0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3"
+        }
+      ]
+    }
+  ]
+}

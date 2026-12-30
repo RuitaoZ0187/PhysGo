@@ -1,0 +1,85 @@
+{
+  "source": "plugins/workflow/skills",
+  "package": {
+    "name": "workflow",
+    "version": "0.1.0",
+    "private": true,
+    "pi.skills": [
+      "./skills"
+    ],
+    "package.json.sha256": "bae2cb7350b9797892786317ff04c980a4f836be4da268f20f25c0909c22f31e"
+  },
+  "provenance": "First-party Workflow plugin from the local source workspace. These files were untracked in the source checkout, so the file hashes identify the exact snapshot.",
+  "license": "The source plugin declares no separate license for these skills. Original ownership and terms are preserved. This inventory grants no additional redistribution rights.",
+  "modifications": "Local PhysGoAgent adaptation: thin guidance kept concise and made usable on demand without workflow tools; materials library guidance removed.",
+  "scope": "Guidance only. The host controls skill activation, tool access, approval and all project writes. The source plugin, its loader and its checkout are not runtime dependencies.",
+  "verify": "sha256sum --check --strict SHA256SUMS",
+  "skills": [
+    {
+      "name": "physgo-code",
+      "file": "physgo-code/SKILL.md",
+      "bytes": 1608,
+      "sha256": "02e91763e5149d11badf5c8fa6093e324fb59e201ebf6c7fa4ff936e95240c70"
+    },
+    {
+      "name": "physgo-derivation",
+      "file": "physgo-derivation/SKILL.md",
+      "bytes": 1650,
+      "sha256": "ace55a021bd50891a61c816316ea605bf6604b050b3fb39ce2eef472eb4a0965"
+    },
+    {
+      "name": "physgo-docs",
+      "file": "physgo-docs/SKILL.md",
+      "bytes": 1556,
+      "sha256": "fbea4eb7e53afeaa57dcada7f086223fb68f6d951dc20e1e15fea936ffe6bed5"
+    },
+    {
+      "name": "physgo-git",
+      "file": "physgo-git/SKILL.md",
+      "bytes": 1293,
+      "sha256": "5702e1c634cf83d9a7f55e0be193c276f3b94036e87510fe00f791adf2404914"
+    },
+    {
+      "name": "physgo-literature",
+      "file": "physgo-literature/SKILL.md",
+      "bytes": 1638,
+      "sha256": "84f3d0071346e6e93e9f517343378d8e413b25cba6f4fd71187fa016ac8ba4a9"
+    },
+    {
+      "name": "physgo-new-project",
+      "file": "physgo-new-project/SKILL.md",
+      "bytes": 2211,
+      "sha256": "c08a80083f542d16c07faf6b0d8b7f42ffa0fc0152aee44e982d23c8faf1bf88"
+    },
+    {
+      "name": "physgo-overleaf",
+      "file": "physgo-overleaf/SKILL.md",
+      "bytes": 2331,
+      "sha256": "eda20e1b9f6cd446896b16068cfc14a996ce27f0cc20807f0a1e4be7bb4af6c6"
+    },
+    {
+      "name": "physgo-phase",
+      "file": "physgo-phase/SKILL.md",
+      "bytes": 3093,
+      "sha256": "e225b193eb397b640f326419bd90da5a8c100684ddad5a4e251456ecc32ed903"
+    },
+    {
+      "name": "physgo-review",
+      "file": "physgo-review/SKILL.md",
+      "bytes": 2544,
+      "sha256": "a804bcf339efe8dc0350b8b7a5f47152fa686d9bf9543023b2c59e266d1a5243"
+    },
+    {
+      "name": "physgo-run-plan",
+      "file": "physgo-run-plan/SKILL.md",
+      "bytes": 3751,
+      "sha256": "31a0ccfc44d478f24f2615ad39165451bbf9fa681936d47d518714d850757c92"
+    },
+    {
+      "name": "physgo-server",
+      "file": "physgo-server/SKILL.md",
+      "bytes": 2224,
+      "sha256": "e1a479ecbc820e00caa18a657c90488bfe01faf174048abd6d55460920f06f52"
+    }
+  ]
+}

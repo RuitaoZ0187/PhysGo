@@ -1,0 +1,970 @@
+{
+  "schema_version": 2,
+  "skills": [
+    {
+      "name": "phy-add-phase",
+      "scope": "project-required",
+      "routable": false,
+      "applicable_phase_types": [],
+      "inputs": [
+        "physgo load phase-op \"0\"（append）或 \"<after>\"（insert）载荷（phase 视图：mode/roadmap_exists/phase_found/phases）",
+        "phase 描述参数（缺参报 usage 错误）",
+        "--type <literature|derivation|computation|general> [--subtype ...]（必填；未传 → primary_type null + type_status missing，不猜测不自动推断，§1.1/§1.3）",
+        "0.9.2 增：phase_id 稳定寻址——.physgo-phase.json 含不可变 phase_id（p-+8hex，写口漏斗 ensure）；`physgo phase resolve/refs/assign-id`（双向寻址/只读引用审计/批量回填）"
+      ],
+      "outputs": [
+        "PhysGo/phases/NN-slug/（docs/ + work/ 骨架，v2 不写 PHASE.md）",
+        "标准模式 ROADMAP.md 条目（insert 带 (INSERTED) 标记）；自由模式平铺编号（默认 NN.M 或用户指定）",
+        "state add-decision + Last Activity（经 physgo 保持 STATE.md 同步）",
+        ".physgo-phase.json 类型元数据（primary_type/subtypes；schema_version 1；phase add/insert 与 set-type 为唯一写者，随目录移动，§1.3）",
+        "典型示例文档按类型化分类（validation 类 → computation、formalism → derivation、writing/interpretation → general，§1.1）"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "添加 phase",
+        "新建 phase",
+        "插入 phase",
+        "add phase",
+        "new phase"
+      ],
+      "mutation_authority": "single-writer"
+    },
+    {
+      "name": "phy-brain-storm",
+      "scope": "projectless",
+      "routable": false,
+      "applicable_phase_types": [],
+      "inputs": [
+        "用户想法/目标/约束（$ARGUMENTS；缺失时一次一问补齐）",
+        "讨论档 quick/standard/deep（长度/设计深度，不写进 brief/plan 的 mode 字段）",
+        "可选背景：活动 phase 的 PLAN/SUMMARY、文献 notes、现有代码/手稿（用户指定才读）",
+        "有活动 phase 时 loader 返回的 phase_work_dir（讨论记录落点）"
+      ],
+      "outputs": [
+        "DISCUSSION-YYYY-MM-DD.md（项目内有活动 phase → <phase_work_dir>/discussions/；无 phase/非项目 → cwd 或用户指定路径；默认 status: draft，不要求 approved_by/at/quote/scope）",
+        "决策记录：候选方案、权衡、未决问题、推荐下一步（交接目标 skill）",
+        "不产出实现、代码、PLAN、phase、项目骨架"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "头脑风暴",
+        "开放设计",
+        "选方案",
+        "有个想法",
+        "讨论一下方向",
+        "有个新想法"
+      ],
+      "excludes": [
+        "phy-plan-phase",
+        "phy-tex-write",
+        "phy-suggest-next",
+        "phy-derivation-plan",
+        "phy-code-plan"
+      ],
+      "priority": 60,
+      "mutation_authority": "single-writer",
+      "human_gate_stage": "none"
+    },
+    {
+      "name": "phy-citation-audit",
+      "scope": "project-aware",
+      "routable": true,
+      "applicable_phase_types": [
+        "literature"
+      ],
+      "inputs": [
+        "bib 模式：综述/手稿的 .tex + .bib + ref.bbl + PhysGo/reference/ 文献库",
+        "inline 模式：phase 报告/教程中的 author-year / journal / DOI / arXiv 内联引用",
+        "链接面：tex 的 \\cite/\\bibitem/\\ref/\\href/\\url/hyperref；PDF 的 pdftohtml/pdftotext/pdfinfo",
+        "严格度：traceability（内部报告：存在 + 来源）或 strict（正式稿：完整字段 + 格式）"
+      ],
+      "outputs": [
+        "审查报告：work/reviews/citation-audit-YYYY-MM-DD.md 或项目级 PhysGo/project/citation-audit-YYYY-MM-DD.md（Summary + L1/L2/L3 表 + 链接表 + Must-fix/Recommended/Verified；单写者不与 tex-review/reference-review 共用 review-YYYY-MM-DD.md）",
+        "委托指针：L4 语义断言 → phy-reference-review（其核对报告回填本报告）",
+        "（用户确认后）bib/tex 修正清单与修复记录；不虚构条目、不静默删除"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "引用审计",
+        "查引用",
+        "DOI",
+        "citation",
+        "bib",
+        "链接检查"
+      ],
+      "excludes": [
+        "phy-peer-review"
+      ],
+      "mutation_authority": "single-writer",
+      "human_gate_stage": "before-finalize"
+    },
+    {
+      "name": "phy-code-execute",
+      "scope": "project-required",
+      "routable": true,
+      "applicable_phase_types": [
+        "computation"
+      ],
+      "inputs": [
+        "approved CODE-PLAN.md（status=approved + approved_by=user + approval_quote/scope 非空）",
+        "目标文件、验证命令、LOGIC-MEMORY.md（存在时）、资源/停止条件",
+        "physgo load phase <N> 载荷（phase_work_dir/phase_docs_dir）"
+      ],
+      "outputs": [
+        "<phase_work_dir>/code/<dir_name>/CODE-LOG.md（每 chunk：改了什么/对应 Function Contract/验证命令与输出/证据路径/状态）",
+        "diff + 当前轮新鲜验证证据（命令、exit code、关键输出）",
+        "closeout 时 HANDOFF.md（未覆盖/风险/下一步）",
+        "暂定 assessment（仅 inconclusive 或 fail；不写 pass）"
+      ],
+      "requires_human_gate": false,
+      "intents": [
+        "按计划改",
+        "继续下一块代码",
+        "debug",
+        "结果不对",
+        "内存炸了",
+        "跑测试"
+      ],
+      "priority": 50,
+      "mutation_authority": "single-writer",
+      "human_gate_stage": "none"
+    },
+    {
+      "name": "phy-code-plan",
+      "scope": "project-required",
+      "routable": true,
+      "applicable_phase_types": [
+        "computation"
+      ],
+      "inputs": [
+        "physgo load phase <N> 载荷（phase_work_dir/phase_docs_dir/phase_type/PLAN）",
+        "目标（功能/移植/重构/性能/修复）、文献/协议锚点（版次/页码/公式号/章节/URL，不用行号）",
+        "现有/参考代码、LOGIC-MEMORY.md（存在时）、构建/测试命令、机器/数据约束",
+        "phase PLAN 的 NN-MM/scope/验收标准"
+      ],
+      "outputs": [
+        "<phase_work_dir>/code/<dir_name>/CODE-PLAN.md（固定章节；含批准字段；dir_name=NN-MM 或 NN-MM-<slug>，assessment/close 仍用 canonical plan_key）",
+        "<phase_work_dir>/code/PROGRAM-CHARTER.md（多 plan 程序）",
+        "UNKNOWN 处理方案、DECISION 证据/日期/supersedes、风险与 Stop/NO-GO"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "改代码",
+        "写代码",
+        "移植",
+        "重构",
+        "先定代码契约"
+      ],
+      "excludes": [
+        "phy-brain-storm",
+        "phy-derivation-plan"
+      ],
+      "priority": 50,
+      "mutation_authority": "single-writer",
+      "human_gate_stage": "before-write"
+    },
+    {
+      "name": "phy-code-review",
+      "scope": "project-required",
+      "routable": true,
+      "applicable_phase_types": [
+        "computation"
+      ],
+      "inputs": [
+        "physgo load phase <N> 载荷（phase_work_dir/phase_docs_dir）",
+        "CODE-PLAN/CHARTER、base_sha、diff_base（base_sha..working-tree 或 base_sha..head_sha）、CODE-LOG、验证证据",
+        "gaps 接受场景：用户批准字段（status/approved_by=user/approved_at/approval_quote/approval_scope）"
+      ],
+      "outputs": [
+        "<phase_work_dir>/code/<dir_name>/CODE-REVIEW.md（结论 pass/pass_with_gaps/fail + failure_class + 未检查范围）",
+        "最终 assessment（met→pass / partial|blocked→inconclusive / not met→fail；--accept-gaps 后写 pass）",
+        "接受 gaps 时：CODE-REVIEW frontmatter 批准字段 + evidence CODE-REVIEW#gaps-accepted",
+        "work/code/<dir_name>/CODEX-REVIEW.md（可选 --codex：基于 work/codex/<ts>-second-opinion.md 的裁决稿 + not_covered 原因；不写 assessment）"
+      ],
+      "requires_human_gate": false,
+      "intents": [
+        "审 plan",
+        "审 diff",
+        "代码审查",
+        "是否最小修改"
+      ],
+      "priority": 50,
+      "mutation_authority": "single-writer",
+      "human_gate_stage": "none"
+    },
+    {
+      "name": "phy-content-review",
+      "scope": "project-required",
+      "routable": false,
+      "applicable_phase_types": [],
+      "inputs": [
+        "范围内全部内容性 md（contract/STATE/CONTEXT/ROADMAP/OVERLEAF/SERVERS/phase PLAN/CONTEXT/SUMMARY + .physgo-status.json）",
+        "引擎第一层检查输出（physgo health / load phase-op / contract validate --mode final）"
+      ],
+      "outputs": [
+        "【内容对齐建议】块（finding ID/严重级别/来源 A:B/判断理由/拟修改文件/拟修改摘要/是否使 assessment·acceptance stale/回滚路径）",
+        "用户确认后的受控修正（STATE 镜像委托 sync-state；PLAN 意图路由 plan-phase/reset-phase；CONTEXT 历史只追加纠正；SUMMARY 先备份再替换）",
+        "复验结论：aligned / blocked（blocker 未清零绝不报 completed）"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "内容对齐",
+        "内容一致性审查",
+        "审计分叉",
+        "content review",
+        "align content"
+      ],
+      "excludes": [
+        "phy-sync-state"
+      ],
+      "mutation_authority": "user-gated",
+      "human_gate_stage": "before-write"
+    },
+    {
+      "name": "phy-deep-review",
+      "scope": "project-aware",
+      "routable": true,
+      "applicable_phase_types": [
+        "literature"
+      ],
+      "inputs": [
+        "审查对象：综述候选稿 work/candidates/literature-survey.{tex,bib}（已接受综述的修改须回候选区出新候选，docs 不直接编辑，账本 §1.6）",
+        "LITERATURE-STANDARDS.md（缺省用内建 6 标准：depth/relevance/insight/narrative/correctness/learnability）",
+        "文献库 PhysGo/reference/（源论文 main.tex/main.pdf，数值断言抽核依据）",
+        "手稿模式（只读）：PhysGo/project/main.zh.tex / main.tex / main.brief.md / ref.bib；审查对象版本以 md5/mtime 绑定"
+      ],
+      "outputs": [
+        "审查过程报告 → work/reviews/survey-3gate-YYYY-MM-DD.md（gate 状态/逐项证据/修复记录；命名规则规范 05 §2.4，账本 §5.4）",
+        "候选稿修复与全量重编译（0 errors/0 undefined citations）",
+        "审查结论写 .physgo-status.json plans assessment（status/source/evidence/updated_at，不写 acceptance，§1.3 写者规则）",
+        "手稿审查报告 → PhysGo/project/deep-review-YYYY-MM-DD.md（只读；不写 assessment，不写 acceptance）"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "深度审稿",
+        "深度审",
+        "审内容",
+        "manuscript review"
+      ],
+      "excludes": [
+        "phy-derivation-review",
+        "phy-peer-review"
+      ],
+      "priority": 45,
+      "mutation_authority": "single-writer",
+      "human_gate_stage": "before-finalize"
+    },
+    {
+      "name": "phy-deficiency",
+      "scope": "project-required",
+      "routable": false,
+      "applicable_phase_types": [],
+      "inputs": [
+        "用户报告/一段问题描述（症状、期望、实际；缺省一次一问补齐）",
+        "当前 phase/plan 与证据锚（path#Lx / 命令输出 / session id#turn/step）",
+        "physgo deficiency report --root <项目根> --json（去重与已有条目）",
+        "可选：git diff/status、相关文件与运行日志（只读）"
+      ],
+      "outputs": [
+        "PhysGo/DEFICIENCIES.md 追加一条（D-NNN；status=candidate；attribution=unknown）",
+        "回报 id/path/status/fingerprint；不写 state/STATE/CONTEXT/assessment/acceptance/SUMMARY",
+        "不建 phase、不改代码、不自动关闭"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "记录不足",
+        "工作不到位",
+        "没做对",
+        "能力缺口",
+        "physgo 有问题",
+        "记录缺陷"
+      ],
+      "priority": 45,
+      "mutation_authority": "user-gated",
+      "human_gate_stage": "before-write"
+    },
+    {
+      "name": "phy-derivation-execute",
+      "scope": "project-required",
+      "routable": true,
+      "applicable_phase_types": [
+        "derivation"
+      ],
+      "inputs": [
+        "approved <NN-MM>-PHYSICS-BRIEF.md（status=approved + approved_by=user + approval_quote/scope 非空）",
+        "physgo load derivation-execute <N> 载荷（phase_work_dir/phase_docs_dir/phase_type/PLAN）",
+        "文献/基准/约定；候选路径与已知锚点",
+        "用户对中途路线的纠偏（卡住时回 brief/用户）"
+      ],
+      "outputs": [
+        "<phase_work_dir>/derivation/<NN-MM>-DERIVATION-LOG.md（每块回答什么物理问题、步骤、检查点、FAILURE LOCATION）",
+        "<phase_work_dir>/candidates/derivation-*.tex（候选；promote 仅经 save-work）",
+        "按需标注 % IDENTITY_* / % EXPANSION_ORDER / % BOUNDARY_CONDITIONS / % CANCELLATION_RATIO",
+        "暂定 assessment（仅 inconclusive 或明确失败 fail；不写 pass；evidence 非空）"
+      ],
+      "requires_human_gate": false,
+      "intents": [
+        "按 brief 推导",
+        "继续下一块推导",
+        "执行推导",
+        "开始推导",
+        "推导这块"
+      ],
+      "priority": 50,
+      "mutation_authority": "single-writer",
+      "human_gate_stage": "none"
+    },
+    {
+      "name": "phy-derivation-plan",
+      "scope": "project-required",
+      "routable": true,
+      "applicable_phase_types": [
+        "derivation"
+      ],
+      "inputs": [
+        "physgo load derivation-plan <N> 载荷（phase_work_dir/phase_docs_dir/phase_type/PLAN/contract/bindings）",
+        "目标/观测、文献与 notes、已知基准、必要数据（只作对照）",
+        "phase PLAN 的 NN-MM、scope、验收标准；CONVENTIONS/CONVENTION LOCK",
+        "用户对物理图像/约定/路线的确认（一次一问，最多 3 轮）"
+      ],
+      "outputs": [
+        "<phase_work_dir>/derivation/<NN-MM>-PHYSICS-BRIEF.md（standard/deep 完整章节；quick 3–5 行 minimal，均含 status/approved_by/approved_at/approval_quote/approval_scope）",
+        "未决问题与风险清单（写入 brief，不静默猜测）",
+        "批准后的交接：由 phy-derivation-execute 检查同一份 brief 的批准字段"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "推导计划",
+        "物理图像",
+        "先讨论推导",
+        "定推导路线"
+      ],
+      "excludes": [
+        "phy-brain-storm",
+        "phy-plan-phase",
+        "phy-code-plan"
+      ],
+      "priority": 50,
+      "mutation_authority": "single-writer",
+      "human_gate_stage": "before-write"
+    },
+    {
+      "name": "phy-derivation-review",
+      "scope": "project-required",
+      "routable": true,
+      "applicable_phase_types": [
+        "derivation"
+      ],
+      "inputs": [
+        "physgo load derivation-review <N> 载荷（phase_work_dir/phase_docs_dir）",
+        "候选稿 + DERIVATION-LOG + PHYSICS-BRIEF + 基准；blind 模式只给问题/目标/已知锚/约定（不给承重选择/路线/候选/前序对话）",
+        "claim_id/claim_text + 定理/证明片段（--mode proof）",
+        "audit 需要的逐式量纲/极限核对材料"
+      ],
+      "outputs": [
+        "<phase_work_dir>/derivation/<NN-MM>-BLIND.md（含投影 hash 与“未给候选/前序”声明）",
+        "<phase_work_dir>/derivation/<NN-MM>-AUDIT.md（逐步骤 agree/diverges/undetermined；逐式量纲表；每关键公式至少一个极限/特例）",
+        "<phase_work_dir>/reviews/proof-redteam-YYYY-MM-DD.md（--mode proof；复用 physgo proof-redteam skeleton/finalize/validate）",
+        "最终 assessment（physically_sound→pass / incomplete|math_only→inconclusive / wrong→fail）；同源复核声明 same_source/blind_spot/source_hash；不写 acceptance"
+      ],
+      "requires_human_gate": false,
+      "intents": [
+        "盲推",
+        "审推导",
+        "物理审计",
+        "定理红队",
+        "量纲检查"
+      ],
+      "excludes": [
+        "phy-tex-review",
+        "phy-deep-review"
+      ],
+      "priority": 50,
+      "mutation_authority": "single-writer",
+      "human_gate_stage": "none"
+    },
+    {
+      "name": "phy-health",
+      "scope": "project-required",
+      "routable": false,
+      "applicable_phase_types": [],
+      "inputs": [
+        "可选 --fix 参数（跑修复前须确认）",
+        "PhysGo/ 项目文件（state.json/STATE.md/ROADMAP/CONVENTIONS/phase 目录）、config、git 状态（经 physgo health 检查）",
+        "检查对象含 .physgo-phase.json/.physgo-status.json 机器元数据（账本 §1.3）"
+      ],
+      "outputs": [
+        "检查报告：physgo health JSON（valid/mode/checks[] check/ok/detail）转逐项表格 + Overall",
+        "--fix 修复可自动修复项（STATE.md 镜像行与 state.json 分叉，以 state.json 为权威）后复跑展示",
+        "类型元数据缺失/非法枚举/重复 subtype、PLAN 模板类型与 .physgo-phase.json 不一致、SUMMARY 与 .physgo-status.json 分叉等检查默认只报告不自动修（账本 §1.3/§6.8）"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "体检",
+        "检查项目",
+        "health check"
+      ]
+    },
+    {
+      "name": "phy-literature-check",
+      "scope": "project-aware",
+      "routable": true,
+      "applicable_phase_types": [
+        "literature"
+      ],
+      "inputs": [
+        "主题与 --since 参数（缺省最近 4 周）",
+        "（可空）核对上下文：既往检索报告（phase/work/literature/search/）与 PhysGo/reference/ 文献库已知结果"
+      ],
+      "outputs": [
+        "对话汇报：新论文/矛盾/撤稿发现 + Unverified 清单 + 建议入库清单（本 skill 不落盘报告文件）",
+        "检索报告由派发的 phy-literature-search 落 phase/work/literature/search/{report_id}-ARXIV-SEARCH.md"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "有没有新论文",
+        "查新论文",
+        "最新论文",
+        "时效检查",
+        "new papers",
+        "check for new papers"
+      ],
+      "delegates_to": "phy-literature-search",
+      "mutation_authority": "single-writer"
+    },
+    {
+      "name": "phy-literature-search",
+      "scope": "project-required",
+      "routable": false,
+      "applicable_phase_types": [],
+      "inputs": [
+        "检索需求简报（topic/时间窗/核对 target/需求源），编排方 prompt 完整下达",
+        "核对上下文：所在 literature 型 phase 的 0X-PLAN.md（方向/关键词/时间窗/争议点，账本 §5.3/§5.4）与 PhysGo/reference/ 文献库已知结果"
+      ],
+      "outputs": [
+        "检索报告 → phase/work/literature/search/（{report_id}-ARXIV-SEARCH.md 命名，账本 §5.4）",
+        "physgo_return 信封：papers_found/notable_findings/contradictions_found/retractions_found/recommended_for_add",
+        "\"建议入库\"清单显式衔接 phy-reference-add（高/中相关度条目逐条给建议 key）"
+      ],
+      "requires_human_gate": true,
+      "mutation_authority": "readonly"
+    },
+    {
+      "name": "phy-literature-write",
+      "scope": "project-required",
+      "routable": true,
+      "applicable_phase_types": [
+        "literature"
+      ],
+      "inputs": [
+        "宿主 literature phase：PLAN、reference 库 notes/index、检索报告 work/literature/search/",
+        "综述结构素材：方向/关键词/时间窗/争议点/我们的位置（PLAN 或用户输入）",
+        "writing-kit（discipline/brief-template/checklists）与 phy-tex-write 通用流程"
+      ],
+      "outputs": [
+        "候选稿 work/candidates/literature-survey.{tex,bib} + 编译 PDF",
+        "3-gate 审查交接 phy-deep-review --mode survey（Gate2 引文审计委托 phy-citation-audit）",
+        "promote 建议（由 phy-save-work / 用户拍板；不直接写 docs）"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "写综述",
+        "综述草稿",
+        "literature survey",
+        "survey draft"
+      ],
+      "mutation_authority": "single-writer"
+    },
+    {
+      "name": "phy-logic-memory",
+      "scope": "projectless",
+      "routable": true,
+      "applicable_phase_types": [
+        "computation"
+      ],
+      "inputs": [
+        "目标工作目录路径（必填 $ARGUMENTS，须存在；目录外为外部工作区）",
+        "既有 LOGIC-MEMORY.md（--review/--update 模式读入；不存在时 review 拒绝并提示先 scan）",
+        "PhysGo 项目上下文（可选，向上自发现 PhysGo/：STATE.md/phase CONTEXT/PLAN，增强 Research Context 段；无则只扫描并标注）"
+      ],
+      "outputs": [
+        "LOGIC-MEMORY.md 生成于外部工作目录根（$FOLDER/）：Project Identity/Research Context/Hazards（含 shelltotal 危险链与前置条件）/Data State/Parameter Entry Points（MODIFY HERE）/Source Code Logic（READ-ONLY）/Workflow/Dependency Logic/Parameter Summary；双区纪律：产物留外部工作目录，不进 PhysGo（GUIDE §2.4/§4.4）",
+        "--review：一致性报告（文件状态/参数漂移/新危险命令 [REVIEW REQUIRED]/Data State 核对 + shelltotal 可否运行 VERDICT）",
+        "--update：按差异定向修订手册（Edit 工具、保留手工内容，U1-U5 流程）",
+        "正文 = ~120-200 行通用扫描规则；Fortran/MC 等项目特定识别/章节模板由用户/项目提供时可按需参考（不依赖外部资源库）"
+      ],
+      "requires_human_gate": true,
+      "mutation_authority": "single-writer"
+    },
+    {
+      "name": "phy-new-project",
+      "scope": "projectless",
+      "routable": false,
+      "applicable_phase_types": [],
+      "inputs": [
+        "用户引导信息（模式选择/项目名/主题/研究问题/领域/in_scope/锚点文献等）",
+        "physgo project init --name --mode --dir",
+        "contract JSON（scope.question+in_scope 必填）→ physgo contract validate → state set-project-contract",
+        "registry/skill-catalog.json（自由模式绑定 skill 候选）",
+        "project init 双模式：free 建 phase 骨架（无 ROADMAP）/ standard 建 ROADMAP；不建 PhysGo/literature"
+      ],
+      "outputs": [
+        "PhysGo/ 全套骨架：state.json/STATE.md/PROJECT.md/CONVENTIONS.md/CONTEXT.md（总览骨架）/phases/reference/literature；标准模式另加 project/ 与初始 ROADMAP.md（空 Milestone 1）",
+        "project_contract 持久化（contract validate 通过后写）",
+        "引导式下一步建议（## > Next Up 结尾，不自动创建 phase）",
+        "init 不建 PhysGo/literature——文献调研 = literature 型 phase 主链收口（P4/§5.4）；文献原件/notes 落点 = 项目级 PhysGo/reference/<key>/"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "新建项目",
+        "创建项目",
+        "新项目",
+        "开始一个新项目",
+        "new project",
+        "init project"
+      ]
+    },
+    {
+      "name": "phy-overleaf",
+      "scope": "project-required",
+      "routable": false,
+      "applicable_phase_types": [],
+      "inputs": [
+        "旧 Python 连接器已退役。请在 PhysGoAgent 中使用 /overleaf 和内置 TypeScript 连接器。"
+      ],
+      "outputs": [
+        "旧命令仅返回 E_OVERLEAF_PYTHON_RETIRED，保留已有项目文件。"
+      ],
+      "requires_human_gate": true
+    },
+    {
+      "name": "phy-peer-review",
+      "scope": "project-required",
+      "routable": false,
+      "applicable_phase_types": [],
+      "inputs": [
+        "PhysGo/review/REVIEW.md（venue/rubric/seat 配置/seat_timeout_min）",
+        "PhysGo/review/rounds/R01/inputs/ 手稿包（main.tex/main.pdf/figures/ref.bib/supplementary/）",
+        "PhysGo/review/rounds/R01/MANUSCRIPT.json（文件清单+sha256+边界声明）",
+        "--response：rounds/R01/response/comments.json + revision/main.tex + reply.md",
+        "席位 prompt 只含 workspace 路径/venue/rubric，不含项目根（隔离 staging）"
+      ],
+      "outputs": [
+        "staging：$TMP/physgo-review/<project>-<round>/workspace/{inputs,config,claims,out}（冻结后由 adjudicator 归档）",
+        "PhysGo/review/rounds/R01/：MANUSCRIPT.json/CLAIMS.json/CRITERIA-<seat>.md/STAGE-<seat>.json/PROOF-REDTEAM.md/FINDING-AUDIT.json/THEORY-AUDIT.md/DEFENCE.json/REFEREE-REPORT.md/DECISION.json/CONSISTENCY-REPORT.md",
+        "RESPONSE-MATRIX.md（--response；status=addressed/unaddressed/partial）",
+        "DECISION.json（recommendation ∈ accept|minor_revision|major_revision|reject；acceptance:false）"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "审稿",
+        "同行评审",
+        "审这篇手稿",
+        "referee report",
+        "panel review",
+        "审一下手稿"
+      ],
+      "excludes": [
+        "phy-tex-review",
+        "phy-deep-review",
+        "phy-citation-audit",
+        "phy-reference-review"
+      ],
+      "priority": 55,
+      "mutation_authority": "single-writer",
+      "human_gate_stage": "before-finalize"
+    },
+    {
+      "name": "phy-plan-phase",
+      "scope": "project-required",
+      "routable": true,
+      "applicable_phase_types": [
+        "literature",
+        "derivation",
+        "computation",
+        "general"
+      ],
+      "inputs": [
+        "physgo load plan-phase <phase> 载荷（phase 视图：mode/phase_found/phase_dir/phase_number/padded_phase/has_plans/plan_count/has_context/roadmap_exists/project_contract/position/bindings/phases）",
+        "已完成工件：0X-CONTEXT.md / 0X-SUMMARY.md / 项目级 PhysGo/CONTEXT.md 对应区块",
+        "registry/skill-catalog.json（绑定 skill name/description 参考，纳入方法指引与工作路径）",
+        ".physgo-phase.json（primary_type/subtypes；type_status=missing 时先 physgo phase set-type 补录，不猜测不自动推断，§1.1/§1.3）",
+        "类型 PLAN 模板与讨论集（literature 型：方向/关键词/时间窗/争议点/我们不同，含 contract→方向推导、≤6 方向归并，§1.4/§5.3）",
+        "0.9.2 增：phase_id 稳定寻址——.physgo-phase.json 含不可变 phase_id（p-+8hex，写口漏斗 ensure）；`physgo phase resolve/refs/assign-id`（双向寻址/只读引用审计/批量回填）"
+      ],
+      "outputs": [
+        "phase 目录 <NN>-PLAN.md（边界与目标 + 大目标/小目标验证点/工作路径/方法指引/完成标准；原子写盘 tmp → mv）",
+        "PLAN 声明的模板类型须与 .physgo-phase.json 一致（health 检查项，§1.3）",
+        "literature 型模板字段落 0X-PLAN.md（RESEARCH-PLAN.md 独立工件不再存在，§5.3/§5.4）"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "规划 phase",
+        "写 plan",
+        "起草计划",
+        "plan phase",
+        "draft plan"
+      ],
+      "excludes": [
+        "phy-brain-storm",
+        "phy-derivation-plan"
+      ],
+      "mutation_authority": "single-writer"
+    },
+    {
+      "name": "phy-reference-add",
+      "scope": "project-required",
+      "routable": true,
+      "applicable_phase_types": [
+        "literature"
+      ],
+      "inputs": [
+        "入库清单（多个 arXiv ID/URL/DOI、换行/逗号/空格分隔，或本地目录补全场景）",
+        "（消费方）检索报告\"建议入库\"条目与建议 key（phase/work/literature/search/）"
+      ],
+      "outputs": [
+        "PhysGo/reference/<key>/{main.tex, main.pdf, notes.md, review-YYYY-MM-DD.md}（项目级落点不变；逐篇审查产物 reference-add 写者，不与 reference-review 共用路径）",
+        "入库汇总汇报（key/标题/状态/审查结论，标注建议入库/需复核）；本 skill 不写 index.md、不直写 ref.bib"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "加入文献库",
+        "文献入库",
+        "添加文献",
+        "论文入库",
+        "add paper",
+        "add reference"
+      ],
+      "excludes": [
+        "phy-reference-review"
+      ],
+      "mutation_authority": "single-writer",
+      "human_gate_stage": "before-write"
+    },
+    {
+      "name": "phy-reference-manage",
+      "scope": "project-required",
+      "routable": true,
+      "applicable_phase_types": [
+        "literature"
+      ],
+      "inputs": [
+        "操作意图与过滤条件（主题/年份/状态/作者）",
+        "PhysGo/reference/index.md + <key>/notes.md（读）",
+        "手稿 bib：PhysGo/project/ref.bib（同步目标，查重后追加）"
+      ],
+      "outputs": [
+        "PhysGo/reference/index.md 单写者条目更新/重建（状态取 notes.md frontmatter）",
+        "PhysGo/project/ref.bib 查重后并入（仅已引用文献；验证不过的条目不写入并列\"无法验证清单\"）",
+        "操作汇总（数量/状态分布/缺失项）"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "管理文献库",
+        "维护文献库",
+        "重建文献索引",
+        "同步 ref.bib",
+        "更新文献状态",
+        "reference manage"
+      ],
+      "mutation_authority": "single-writer",
+      "human_gate_stage": "before-write"
+    },
+    {
+      "name": "phy-reference-review",
+      "scope": "project-required",
+      "routable": true,
+      "applicable_phase_types": [
+        "literature"
+      ],
+      "inputs": [
+        "断言与出处：被审 tex/md 中带 locator 的句子；bib key 或 inline author-year/DOI/arXiv",
+        "原文：PhysGo/reference/<key>/ 的 TeX/PDF/notes.md；必要时 DOI/arXiv 原页",
+        "场景：文献库日常、综述候选、project 手稿、phase 报告"
+      ],
+      "outputs": [
+        "核对报告：work/reviews/reference-review-YYYY-MM-DD.md 或随候选/手稿落点（逐条断言：原文 locator、结论四态、严重度、证据摘录）；文献库逐篇日常审查产物 <key>/review-YYYY-MM-DD.md 归 phy-reference-add，不共用路径",
+        "（候选稿）可直接修正；正式稿先给修改建议，用户确认后改",
+        "指针回填：citation-audit / deep-review 的委托报告"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "这条引用是否支持",
+        "引用语义",
+        "核对原文",
+        "reference review",
+        "这条引用对不对"
+      ],
+      "excludes": [
+        "phy-reference-add",
+        "phy-peer-review"
+      ],
+      "mutation_authority": "single-writer",
+      "human_gate_stage": "before-write"
+    },
+    {
+      "name": "phy-reset-phase",
+      "scope": "project-required",
+      "routable": false,
+      "applicable_phase_types": [],
+      "inputs": [
+        "physgo load phase-op <num> 载荷（phase 视图：mode/phase_found/phase_dir/phase_number/phase_name/roadmap_exists/has_plans）",
+        "phase_dir 工件扫描（0X-PLAN.md/0X-SUMMARY.md 存在性）+ 项目级 PhysGo/CONTEXT.md 该 phase 区块条目（三档判定）",
+        ".physgo-phase.json/.physgo-status.json（类型元数据与 acceptance/SUMMARY 删除保护判定，§1.3）",
+        "0.9.2 增：phase_id 稳定寻址——.physgo-phase.json 含不可变 phase_id（p-+8hex，写口漏斗 ensure）；`physgo phase resolve/refs/assign-id`（双向寻址/只读引用审计/批量回填）"
+      ],
+      "outputs": [
+        "删除：physgo phase remove <num>（目录含十进制子树、后续重编号、标准模式 ROADMAP 重编号、state position 回退；work/ 残留先归档建议再删）",
+        "reopen：0X-PLAN.md 追加/修订（活文档免审核）+ CONTEXT 重开进行中 + add_error_entry（被推翻结论 → 错误尝试索引）+ 废弃产物归档建议（人工门执行）",
+        "state add-decision + Last Activity + git commit（收窄清单）",
+        "reopen/重置时 .physgo-status.json 相关 acceptance 失效、旧 assessment 标 stale:true、PLAN 重新合并类型模板要求（§1.3）",
+        "收口交 phy-save-work（提升 + SUMMARY 追加小节）"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "删除 phase",
+        "删掉 phase",
+        "删除阶段",
+        "删掉",
+        "reset phase",
+        "remove phase"
+      ],
+      "mutation_authority": "single-writer",
+      "human_gate_stage": "before-write"
+    },
+    {
+      "name": "phy-resume-work",
+      "scope": "project-required",
+      "routable": false,
+      "applicable_phase_types": [],
+      "inputs": [
+        "physgo load resume-work 载荷（resume 视图：mode/phases/position/continuation/context_overview/context_recent/state_md_exists/roadmap_exists/bindings/project_contract/active_anchors）",
+        "直读 PhysGo/CONTEXT.md 全文（超 200 行时按焦点区块定位读尾部）",
+        "PhysGo/SERVERS.md、PhysGo/OVERLEAF.md（存在时作为基线）",
+        "外部工作目录 LOGIC-MEMORY.md（存在时；缺失且涉计算 → 建议 phy-logic-memory）",
+        "loader 按需附加 phase 类型/type_status 与 acceptance 字段（additive，§1.3）"
+      ],
+      "outputs": [
+        "恢复报告（项目总览/最近工作历史时间线/未完成事项/下一步建议；对话呈现，每条附 PhysGo/CONTEXT.md 证据路径，无文件落盘）",
+        "人工门：ask_user 确认起点（用户确认前不自动继续）",
+        "修复门触发 phy-sync-state / phy-health（分叉或缺失状态如实报告，不美化）",
+        "下一步建议消费 compute_next_action 谓词输出（§5.2）"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "继续之前",
+        "恢复现场",
+        "继续工作",
+        "接着上次",
+        "resume",
+        "continue previous work"
+      ],
+      "priority": 40
+    },
+    {
+      "name": "phy-run-plan",
+      "scope": "project-required",
+      "routable": false,
+      "applicable_phase_types": [],
+      "inputs": [
+        "NN-MM（canonical plan key；缺参/多 plan → usage 错误）",
+        "phase `<NN>-PLAN.md` 的 NN-MM 小节（唯一计划来源）",
+        "可选 work/code/<NN-MM>[-<slug>]/CODE-PLAN.md（approved）",
+        "可选 work/derivation/<NN-MM>-PHYSICS-BRIEF.md（approved）",
+        "physgo run-plan resolve/status 的基线 hash、批准、歧义与漂移"
+      ],
+      "outputs": [
+        "<phase_work_dir>/run/<NN-MM>/RUN-STATE.json（基线/cursor/dispatches/checkpoints/delivery）",
+        "<phase_work_dir>/run/<NN-MM>/RUN-REPORT.md（逐 C* 交付报告，不写 acceptance）",
+        "PhysGo/DEFICIENCIES.md 追加条目（主会话单写；resume 不读）",
+        "不写项目 acceptance、SUMMARY/state、pass assessment"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "跑这个 plan",
+        "按计划执行",
+        "run plan",
+        "继续这个计划",
+        "执行 NN-MM"
+      ],
+      "priority": 70,
+      "mutation_authority": "orchestrator",
+      "human_gate_stage": "before-finalize"
+    },
+    {
+      "name": "phy-save-work",
+      "scope": "project-required",
+      "routable": false,
+      "applicable_phase_types": [],
+      "inputs": [
+        "$ARGUMENTS 本段工作描述",
+        "PhysGo/state.json+STATE.md（state get：position/intermediate_results/decisions/open_questions/pending_todos）",
+        "PhysGo/CONTEXT.md（增量前先读）",
+        "本轮涉及 0X-PLAN.md（完成标准，判定依据）",
+        "PhysGo/SERVERS.md、PhysGo/OVERLEAF.md（涉及时才动）",
+        "phase 目录 .physgo-status.json（读 plans assessment/acceptance、session.dirty=未保存工作标记，§1.3）",
+        "work/candidates/ 候选稿与审查报告（promote/归档评估输入，§1.5/§1.6 允许读其声明的 work 输入）"
+      ],
+      "outputs": [
+        "state.json/STATE.md patch（position 最新焦点、result add、add-decision、convention set、continuation.handoff 经 record-session）",
+        "PhysGo/CONTEXT.md 增量条目 + 总览更新（永不覆盖）",
+        "提升 0X-CONTEXT.md + SUMMARY 小节（context_ops.promote_plan / summary_ops，人工门后）",
+        "归档移动 phase work/ → PhysGo/archived/<NN-MM>-<plan-slug>/（人工门）",
+        ".physgo-status.json acceptance 写口（accepted_by_user/accepted_at，唯一写口，新 assessment 使旧 acceptance 标 stale，§1.3）",
+        "promote 审核动作 work/candidates/<artifact> → phase docs/<artifact>（同名先备份再替换；SUMMARY 写正式证据与来源指针；review 失败留 work/ 或归档，§1.6/§5.4）",
+        "session.dirty 收口清除（§1.3）",
+        "git 原子提交（收窄清单）",
+        "SERVERS.md/OVERLEAF.md 涉及会话时更新"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "保存工作",
+        "收口",
+        "保存进度",
+        "save work",
+        "save progress",
+        "保存一下"
+      ],
+      "mutation_authority": "single-writer"
+    },
+    {
+      "name": "phy-ssh-check",
+      "scope": "project-required",
+      "routable": true,
+      "applicable_phase_types": [
+        "computation"
+      ],
+      "inputs": [
+        "PhysGo/SERVERS.md 基线（上次状态；不存在则按模板创建，创建属写操作先确认）",
+        "目标服务器代号（默认全部）与 ssh 别名（~/.ssh/config）",
+        "服务器端 ~/srvstatus.sh（physgo 仓库 scripts/ 发布；部署属写操作先经用户确认）"
+      ],
+      "outputs": [
+        "PhysGo/SERVERS.md 刷新：状态摘要列（只改实测可确认字段，备注保留人工决策）+ 变更点标注，新树列入并标“来源待确认”",
+        "简报：每台 2–3 行（树 | 进度 | 队列 | 变更点，聚焦当前项目，其他项目一行概览）",
+        "-v 详情：该树 control.log 尾部（仍只读）"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "检查服务器",
+        "服务器状态",
+        "ssh check"
+      ]
+    },
+    {
+      "name": "phy-tex-review",
+      "scope": "project-aware",
+      "routable": false,
+      "applicable_phase_types": [],
+      "inputs": [
+        "被审 tex/pdf（phase 报告/教程/note 或 PhysGo/project/ 手稿）+ ref.bib + 源数据/代码",
+        "版本绑定：被审对象 md5/mtime；引用源文件 md5/mtime；翻译稿另读 translation-ledger.md",
+        "编译链：xelatex（ctex/中文稿）或 latexmk；log；pdftoppm 渲染页",
+        "brief/PLAN/SUMMARY/CONVENTIONS.md（判结构、claim 边界、记号一致）"
+      ],
+      "outputs": [
+        "审查报告：work/reviews/tex-review-YYYY-MM-DD.md 或项目级 PhysGo/project/tex-review-YYYY-MM-DD.md（版本绑定、编译状态、findings 表、fix 记录、unresolved、页面检查清单、pass/fail/inconclusive；单写者不与 citation-audit/reference-review 共用 review-YYYY-MM-DD.md）",
+        "（用户确认 --fix 后）语言/术语/排版修正，一次一处并重编译验证",
+        "委托报告指针：phy-citation-audit（路径/格式/链接）、phy-reference-review（语义）"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "排版",
+        "润色",
+        "编译",
+        "审稿",
+        "审查手稿",
+        "检查手稿"
+      ],
+      "excludes": [
+        "phy-tex-write",
+        "phy-derivation-review",
+        "phy-peer-review"
+      ],
+      "mutation_authority": "single-writer",
+      "human_gate_stage": "before-write"
+    },
+    {
+      "name": "phy-tex-translate",
+      "scope": "project-required",
+      "routable": false,
+      "applicable_phase_types": [],
+      "inputs": [
+        "PhysGo/project/main.zh.tex（中文母稿，内容权威）+ main.brief.md + 术语表/glossary",
+        "PhysGo/reference/ 与 ref.bib（引用 key 与术语依据）",
+        "既有 main.tex 与 translation-ledger.md（增量/冲突判定）"
+      ],
+      "outputs": [
+        "PhysGo/project/main.tex（英文派生，覆盖前备份/确认）",
+        "PhysGo/project/translation-ledger.md（section / zh_ref / en_ref / status / note）",
+        "PhysGo/project/translation-YYYY-MM-DD.md（本次翻译记录、不变式自检、术语命中、编译结果）"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "翻译",
+        "英译",
+        "中译英",
+        "translate",
+        "英文稿"
+      ],
+      "mutation_authority": "user-gated",
+      "human_gate_stage": "before-write"
+    },
+    {
+      "name": "phy-tex-write",
+      "scope": "project-aware",
+      "routable": false,
+      "applicable_phase_types": [],
+      "inputs": [
+        "材料：现有 tex、phase PLAN/SUMMARY、数据/代码、文献库 PhysGo/reference/、CONVENTIONS.md（只问材料里没有的）",
+        "目标路径：phase 工作文档 work/、正式报告 work/candidates/、手稿 PhysGo/project/main.zh.tex、非 PhysGo 目录由用户指定",
+        "brief：<target-stem>.brief.md（§5.1；quick 档在对话内给等价信息）",
+        "用户指示：类型/读者/一句话目的/材料位置/输出路径；模板素材（无主稿时先索取）"
+      ],
+      "outputs": [
+        "tex 草稿/修订（report/tutorial/note/manuscript），按节推进、可编译；关键数字/断言带 % src: locator",
+        "brief（status: approved 后进入分节写作）；证据表/记号表随写作更新",
+        "（手稿）PhysGo/project/main.zh.tex 中文母稿；英文派生交 phy-tex-translate",
+        "（phase 报告）work/candidates/，审查后由 phy-save-work promote 到 docs/"
+      ],
+      "requires_human_gate": true,
+      "intents": [
+        "写报告",
+        "写教程",
+        "写笔记",
+        "写手稿",
+        "手稿",
+        "tutorial"
+      ],
+      "excludes": [
+        "phy-tex-review",
+        "phy-brain-storm"
+      ],
+      "mutation_authority": "user-gated",
+      "human_gate_stage": "before-write"
+    },
+    {
+      "name": "phy-verify-work",
+      "scope": "project-required",
+      "routable": true,
+      "applicable_phase_types": [
+        "literature",
+        "derivation",
+        "computation",
+        "general"
+      ],
+      "inputs": [
+        "physgo load verify-work <phase> 载荷（phase 视图：mode/phase_found/phase_dir/phase_number/plan_count/has_plans/roadmap_exists/project_contract）",
+        "0X-PLAN.md 完成标准 + 0X-SUMMARY.md 已有小节 + 产物文件（交付物实际存在且可读核对）",
+        "physgo contract alignment-summary（claim-deliverable 对齐投影）",
+        ".physgo-status.json 现有 plans assessment/acceptance（核对基线 + assessment 写入目标，§1.3）"
+      ],
+      "outputs": [
+        "work/reviews/<NN>-VERIFY-DRAFT.md 验证证据小节草稿（落点统一 work/reviews/，规范 05 §2.4）（每检查项 通过/缺口 + 证据路径 + 结论；fail-closed，缺口如实记录；本 skill 不写 0X-SUMMARY.md、不提升/归档）",
+        ".physgo-status.json plans.<id>.assessment 写入（status=pass/fail/inconclusive + source=ai-assisted/mechanical + evidence[] + updated_at；不写 acceptance；新 assessment 使旧 acceptance 标 stale:true 并提示重新拍板，§1.3）",
+        "拍板时草稿内容由 save-work 并入 0X-SUMMARY.md 证据小节"
+      ],
+      "requires_human_gate": false
+    }
+  ]
+}

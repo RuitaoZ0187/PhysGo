@@ -1,0 +1,12 @@
+*.sh text eol=lf
+*.py text eol=lf
+*.md text eol=lf
+*.json text eol=lf
+# P1-4：账本（.superpowers/**）保留在 git 历史与工作树，但不进发布包（git archive/zip）
+.superpowers/** export-ignore
+
+# 审稿 quote 归一化 golden：CRLF 是测试输入，禁止行尾归一化（-text）
+tests/fixtures/review/golden/CRITERIA-reader.md -text -eol
+tests/fixtures/review/golden/REVIEW.md -text -eol
+tests/fixtures/review/golden/quote.txt -text -eol
+tests/fixtures/review/golden/files/alpha.tex -text -eol

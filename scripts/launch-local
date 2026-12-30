@@ -1,0 +1,347 @@
+#!/bin/bash -p
+set -euo pipefail
+umask 077
+caller_path=${PATH:-}
+original_home=$HOME
+export PATH=/usr/local/bin:/usr/bin:/bin
+unset NODE_OPTIONS NODE_PATH CDPATH
+base=$(dirname "$(readlink -f "$0")")
+if [[ ! -f "$base/packages/cli/src/main.ts" ]]; then base=$(dirname "$base"); fi
+fail(){ printf 'PhysGo: %s\n' "$1" >&2; exit 2; }
+channel=stable
+profile_id=stable
+node_candidates=()
+if [[ -f "$base/.installation" ]]; then
+  mapfile -t install_info < "$base/.installation"
+  channel=${install_info[0]}
+  profile_id=${install_info[2]}
+  [[ $channel == stable || $channel == dev ]] || fail "invalid installation channel"
+  [[ $profile_id == "$channel" || $profile_id == "$channel".* ]] && [[ $profile_id =~ ^[a-zA-Z0-9._-]+$ ]] || fail "invalid installation profile"
+  node_candidates+=("${install_info[1]}")
+elif [[ -f "$base/manifest.json" ]]; then
+  channel=trial
+  profile_id=trial
+fi
+data_root="$HOME/.local/share/physgo-agent"
+data="$data_root/$profile_id"
+profile="$data/user"
+old_data="$data_root/0.0.1"
+entry="$base/packages/cli/src/main.ts"
+node=""
+node_candidates+=("$HOME/.local/node/bin/node")
+IFS=: read -r -a caller_dirs <<< "$caller_path"
+for dir in "${caller_dirs[@]}"; do [[ -n "$dir" ]] && node_candidates+=("$dir/node"); done
+node_candidates+=(/usr/local/bin/node /usr/bin/node /bin/node)
+node_problem=""
+for candidate in "${node_candidates[@]}"; do
+  [[ -x "$candidate" && -f "$candidate" ]] || continue
+  if ver=$("$candidate" --version 2>/dev/null); then
+    clean=${ver#v}
+    if [[ "$clean" =~ ^([0-9]+)\.([0-9]+)\.([0-9]+) ]]; then
+      major=${BASH_REMATCH[1]}; minor=${BASH_REMATCH[2]}; patch=${BASH_REMATCH[3]}
+      if (( major > 22 || (major == 22 && (minor > 19 || (minor == 19 && patch >= 0))) )); then
+        node=$candidate; break
+      fi
+    fi
+    node_problem="Node $ver at $candidate is older than the required Node 22.19+"
+  else
+    node_problem="Cannot execute $candidate"
+  fi
+done
+if [[ -z "$node" ]]; then
+  if [[ -n "$node_problem" ]]; then fail "$node_problem. Install Node 24 or place it at ~/.local/node/bin/node."; fi
+  fail "Node.js 22.19+ was not found (checked ~/.local/node/bin/node, PATH, /usr/local/bin, /usr/bin). Install Node 24 or place it at ~/.local/node/bin/node."
+fi
+case "${1:-}" in
+  --node-path) readlink -f -- "$node"; exit 0 ;;
+  -v|--version|version) exec "$node" "$entry" --version ;;
+  -h|--help|help)
+    printf '%s\n' "$(basename "$0")  在当前目录启动，首次运行请用 /login" \
+      '  -v, --version           显示版本' \
+      '  --cwd DIR              指定工作区，默认使用启动目录。自动识别当前目录的项目状态。' \
+      '  --layout legacy|native  明确选择 PhysGo/state.json 或 state/state.json，仅本次启动生效。' \
+      '  --workflow read|local  只读查看或启用本地科研工具。已有 PhysGo 项目默认 local' \
+      '  --model [PROVIDER/]ID[:LEVEL]  也可用 --provider ID 指定服务' \
+      '  --models PATTERNS      逗号分隔的 Ctrl+P 模型轮换范围，支持通配符和推理档位' \
+      '  --use-theme NAME       本次主题，system、light、dark 或 physgo-system，支持双主题' \
+      '  --tui-mode MODE        本次终端布局，fullscreen 或 regular' \
+      '  --system-prompt TEXT   本次身份提示，可使用工作区内受管文本文件' \
+      '  --append-system-prompt TEXT  按顺序追加提示或受管文件，可重复' \
+      '  --no-context-files, -nc  关闭工作区 AGENTS.md 加载（默认读取）' \
+      '  --no-prompt-templates, -np  不发现外部提示模板（默认）' \
+      '  --no-themes, --no-mcp  停用外部主题或停用账户 MCP 服务与命令' \
+      '  --verbose               本次展开 Pi 启动详情，覆盖 quietStartup' \
+      '  --thinking LEVEL        临时推理档位，off 到 max' \
+      '  --export ID|PATH [OUT] 导出当前工作区会话到授权目录的 HTML 文件' \
+      '  --list-models [SEARCH]  查询已配置的模型' \
+      '  -p, --print             非交互输出，可传提示词或从标准输入读取' \
+      '  --mode text|json|rpc    文本、逐行 JSON 或受管 RPC（标准输入输出）' \
+      '  -n, --name TEXT         为新建或恢复的会话命名' \
+      '  -ns, --no-skills        本次禁用 Skill，不改变工具权限' \
+      '  --no-session            会话仅存内存，工作区原有权限仍有效' \
+      '  --offline               禁用自动联网启动检查' \
+      '  -nt, --no-tools         禁用工具' \
+      '  -nbt, --no-builtin-tools  禁用 Pi 内置工具，保留受管插件工具' \
+      '  -t, --tools LIST        主会话工具列表，逗号分隔，子代理按角色单独授权' \
+      '  -xt, --exclude-tools LIST  排除指定工具，逗号分隔' \
+      '  @FILE                   通过受管读取提供输入文件，-- 后仍适用' \
+      '  -- [PROMPT ...]         将后续参数作为输入，包括以 - 开头的文本' \
+      '  -c, --continue          继续当前工作区最近的会话' \
+      '  -r, --resume            从当前工作区选择会话' \
+      '  --session ID|PATH       按完整 ID、唯一前缀或受管路径打开' \
+      '  --fork ID|PATH          从受管会话创建分支' \
+      '  --session-id ID         指定会话 ID，找不到时新建' \
+      '  --general              只运行通用模式' \
+      '  --subagents            用当前模型覆盖子代理路由，可能增加调用费用' \
+      '  --workflow-worker      local 模式允许经确认派发单个受限任务，使用当前模型' \
+      '  doctor                 只读检查版本、Node、工作区和数据路径（不迁移旧数据）' \
+      '  --demo                 隔离离线演示' \
+      '  Ctrl+B / F2  侧栏开关    /sidebar  侧栏配置    /subagent    /chat    /issue    /context' \
+      '  /wf-health    /wf-plan    /wf-discuss    /wf-save-work    /wf-resume-work    /wf-brain-storm    /wf-run-plan' \
+      '  /permissions  查看或撤销本次会话授权    /login  /model  /settings  /tools  /new  /resume  /fork  /logout  /help  /quit' \
+      "本地数据 $profile"
+    exit 0 ;;
+  tui) shift ;;
+  doctor) doctor=1; shift ;;
+esac
+doctor=${doctor:-0}
+cwd= workflow= layout= selected_state= demo=0 worker=0 agents=0 general=0 listing=0
+args=()
+messages=()
+# Pi still recognizes @ references after --. Only Node may read them.
+position(){
+ if [[ $1 == @* ]]; then
+   [[ $1 != @ ]] || fail "missing input file"
+   args+=(--input-file "${1:1}")
+ else
+   messages+=("$1")
+ fi
+}
+while (($#)); do
+ case "$1" in
+ --) shift; for value in "$@"; do position "$value"; done; break ;;
+ -p|--print)
+   args+=(--print); shift
+   # Pi permits a leading triple dash (e.g. YAML) immediately after -p.
+   if (( $# )) && [[ $1 == ---* ]]; then messages+=("$1"); shift; fi ;;
+ --mode) [[ ${2:-} == text || ${2:-} == json || ${2:-} == rpc ]] || fail "use --mode text|json|rpc"; args+=("$1" "$2"); shift 2 ;;
+ --no-session|--offline|--verbose) args+=("$1"); shift ;;
+ # The managed loader already enforces these discovery limits.
+ -nc|--no-context-files) args+=(--no-context-files); shift ;;
+ -np|--no-prompt-templates|--no-themes) shift ;;
+ --no-mcp) args+=(--no-mcp); shift ;;
+ -ns|--no-skills) args+=(--no-skills); shift ;;
+ -n|--name)
+   [[ -n "${2:-}" && "$2" != --* ]] || fail "--name requires a non-empty value"
+   args+=(--name "$2"); shift 2 ;;
+ --no-tools|-nt) args+=(--no-tools); shift ;;
+ --no-builtin-tools|-nbt) args+=(--no-builtin-tools); shift ;;
+ --tools|-t|--exclude-tools|-xt)
+   [[ -n "${2:-}" && "$2" != --* ]] || fail "missing tool list"
+   if [[ $1 == -t || $1 == --tools ]]; then args+=(--tools "$2"); else args+=(--exclude-tools "$2"); fi
+   shift 2 ;;
+ --general) general=1; args+=(--general); shift ;;
+ --demo) demo=1; shift ;;
+ --subagents) agents=1; shift ;;
+ --workflow-worker) worker=1; shift ;;
+ --cwd) [[ -d "${2:-}" && -z "$cwd" ]] || fail "select an existing directory"; cwd=$(realpath -e -- "$2"); shift 2 ;;
+ --layout) [[ -z "$layout" && ( "${2:-}" = legacy || "${2:-}" = native ) ]] || fail "use --layout legacy|native"; layout=$2; shift 2 ;;
+ --workflow) [[ -z "$workflow" && ( "${2:-}" = read || "${2:-}" = local ) ]] || fail "use --workflow read|local"; workflow=$2; shift 2 ;;
+ --continue|-c|--resume|-r) args+=("$1"); shift ;;
+ --list-models) listing=1; args+=("$1"); shift; if (( $# )) && [[ $1 != -* && $1 != @* ]]; then args+=("$1"); shift; fi ;;
+ --system-prompt|--append-system-prompt|--export|--provider|--model|--models|--use-theme|--tui-mode|--thinking|--session|--fork|--session-action|--session-id|--parent-session-id) [[ -n "${2:-}" && "$2" != --* ]] || fail "missing option value"; args+=("$1" "$2"); shift 2 ;;
+ -*) fail "unknown option, use --help" ;;
+ *) position "$1"; shift ;;
+ esac
+done
+if ((doctor)); then
+  [[ -z "$workflow" ]] && (( !demo && !worker && !agents && !general && !listing )) || fail "doctor accepts only workspace/profile options"
+  [[ -z "$cwd" ]] || [[ -d "$cwd" ]] || fail "select an existing workspace directory"
+  exec env -i HOME="$profile/home" TMPDIR="$profile/tmp" PATH="$(dirname "$node"):/usr/local/bin:/usr/bin:/bin" LANG=C.UTF-8 \
+    PHYSGO_DATA_ROOT="$data_root" PHYSGO_CHANNEL="$channel" PHYSGO_DISPLAY_HOME="$original_home" "$node" "$entry" doctor --cwd "${cwd:-$(pwd -P)}" \
+    --agent-dir "$profile/agent" --home-dir "$profile/home" --tmp-dir "$profile/tmp" \
+    --data-dir "$data" --old-data-dir "$old_data" --node "$node"
+fi
+if [[ -f "$base/.installation" ]]; then
+  exec 8<"$base/../.lock"
+  flock -s -n 8 || fail "installation busy. Retry after the update."
+  [[ $(readlink -f "$base/../current") == "$base" ]] || fail "inactive build. Run the installed command."
+  [[ -f "$data/.format" && $(<"$data/.format") == "${install_info[3]}" ]] || fail "data format changed. Use manage status or rollback before opening this profile."
+fi
+if [[ -n "$layout" ]] && ((general||demo||worker)); then fail "--layout requires a local project root"; fi
+if ((general)) && [[ -n "$workflow" || "$demo" == 1 || "$worker" == 1 ]]; then fail "--general conflicts with Workflow or demo"; fi
+if ((agents)); then
+ [[ "$workflow" != read ]] || fail "subagents unavailable in read-only mode"
+ args+=(--subagents)
+fi
+if ((worker)); then
+ [[ "$workflow" = local ]] || fail "--workflow-worker requires --workflow local"
+fi
+if ((demo)); then
+ [[ -z "$cwd$workflow" && ${#args[@]} == 0 && ${#messages[@]} == 0 ]] || fail "--demo must be used alone"
+ profile="$data_root/demo"
+ if [[ $channel != stable ]]; then profile="$data_root/demo-$channel"; fi
+ cwd="$profile/workspace"
+ [[ ! -L "$cwd" ]] || fail "unsafe demo workspace"
+ workflow=local
+ args+=(--faux-reply "Offline demo · /wf-health · /quit")
+fi
+[[ "$(realpath -m -- "$profile")" == "$profile" ]] || fail "unsafe profile"
+for dir in agent tmp home; do
+ [[ ! -L "$profile/$dir" ]] || fail "unsafe profile directory"
+ mkdir -p -- "$profile/$dir"
+done
+# Never interleave prompt data with launcher-managed flags.
+if (( ${#messages[@]} )); then messages=(-- "${messages[@]}"); fi
+# Listing models needs only the managed account directory. Avoid session and Workflow initialization.
+if ((listing)); then
+  exec env -i HOME="$profile/home" TMPDIR="$profile/tmp" PI_CODING_AGENT_DIR="$profile/agent" \
+        PATH="$(dirname "$node"):$PATH" LANG=C.UTF-8 "$node" "$entry" tui --cwd "$profile/home" \
+        --agent-dir "$profile/agent" --home-dir "$profile/home" --tmp-dir "$profile/tmp" "${args[@]}" "${messages[@]}"
+fi
+repository=0
+# Workspace stays the invoking directory (or explicit --cwd). Project discovery
+# never rewrites the write boundary; --workflow requires the project root itself.
+if ((!demo)); then
+  cwd=${cwd:-$(pwd -P)}
+  # Automatic discovery only looks at cwd. Explicit --workflow also checks
+  # ancestors so that a subdirectory cannot be mistaken for another project.
+  if [[ -z "$layout" && $general == 0 && $worker == 0 && -f "$cwd/state/state.json" && ! -e "$cwd/PhysGo/state.json" && ! -e "$cwd/project/state/state.json" ]]; then
+    layout=native
+  fi
+  if [[ -n "$layout" ]]; then
+    folder=state
+    if [[ "$layout" == legacy ]]; then folder=PhysGo; fi
+    selected_state="$cwd/$folder/state.json"
+    [[ ! -L "$cwd/$folder" && ! -L "$selected_state" && -f "$selected_state" && $(stat -c %h -- "$selected_state") == 1 ]] || fail "missing or linked state for --layout $layout"
+    workflow=${workflow:-local}
+  elif [[ -n "$workflow" || ( $general == 0 && -f "$cwd/PhysGo/state.json" ) ]]; then
+    start=$cwd
+    here=$start
+    project_root=""
+    while [[ "$here" != / && "$here" != "$HOME" ]]; do
+      problem=""
+      if [[ -L "$here/PhysGo" || -L "$here/PhysGo/state.json" ]]; then
+        problem="unsafe linked PhysGo project"
+      elif [[ -e "$here/PhysGo/state.json" ]]; then
+        if [[ ! -f "$here/PhysGo/state.json" || $(stat -c %h -- "$here/PhysGo/state.json") != 1 ]]; then
+          problem="unsafe state file"
+        elif [[ -e "$here/state/state.json" || -e "$here/project/state/state.json" ]]; then
+          problem="multiple Workflow states found · choose --layout legacy or --layout native (nested project: --cwd project)"
+        else
+          project_root=$here
+          break
+        fi
+      fi
+      if [[ -n "$problem" ]]; then
+        [[ -z "$workflow" ]] || fail "$problem"
+        printf 'PhysGo · %s · continuing without project tools\n' "$problem" >&2
+        break
+      fi
+      [[ -n "$workflow" ]] || break
+      if [[ -f "$here/state/state.json" || -f "$here/project/state/state.json" ]]; then
+        [[ "$start" = "$here" ]] || fail "PhysGo project found at $here. Reopen it explicitly with --cwd and --workflow local. Ordinary work stays at $start."
+        break
+      fi
+      [[ ! -e "$here/.git" ]] || break
+      here=$(dirname -- "$here")
+    done
+    if [[ -n "$project_root" ]]; then
+      if [[ "$start" != "$project_root" ]]; then
+        fail "PhysGo project found at $project_root; --workflow requires that directory as the workspace. Ordinary work stays at $start."
+      fi
+      if ((general||worker)); then fail "existing PhysGo project requires protected Workflow mode"; fi
+      repository=1
+      cwd=$project_root
+      workflow=${workflow:-local}
+    else
+      cwd=$start
+    fi
+  fi
+fi
+if ((!demo)) && [[ "$workflow" != read ]]; then args+=(--combined); fi
+cwd=${cwd:-$(pwd -P)}
+[[ "$cwd" != / && "$cwd" != "$HOME" ]] || fail "choose a dedicated workspace"
+for private in "$HOME/.ssh" "$HOME/.pi" "$HOME/.aws" "$HOME/.codex" "$HOME/.config" "$HOME/.gnupg" "$data_root" "$HOME/.config/physgo-agent" "$base" "$HOME/.local/node"; do
+ if ((demo)) && [[ "$private" == "$data_root" ]]; then continue; fi
+ [[ "$private/" != "$cwd/"* && "$cwd/" != "$private/"* ]] || fail "workspace overlaps private data or installation"
+done
+if [[ -n "$selected_state" ]]; then
+ args+=(--workflow "$workflow")
+ printf 'PhysGo · %s · %s\n' "$selected_state" "$workflow" >&2
+elif ((repository)); then
+ args+=(--workflow "$workflow")
+ printf 'PhysGo · %s/PhysGo/state.json · %s\n' "$cwd" "$workflow" >&2
+elif [[ -n "$workflow" ]]; then
+ for dir in project work; do
+ [[ ! -L "$cwd/$dir" ]] || fail "unsafe project layout"
+ if [[ "$cwd" = "$profile/research" || "$cwd" = "$profile/workspace" || $demo == 1 ]]; then mkdir -p -- "$cwd/$dir"; fi
+ done
+ if [[ ! -d "$cwd/project" && "$workflow" = local && "$worker" = 0 ]]; then
+  args+=(--workflow local)
+ else
+ [[ -d "$cwd/project" ]] || fail "workspace requires project/"
+ [[ "$workflow" != local || -d "$cwd/work" ]] || fail "workspace requires work/"
+ managed=0
+ if [[ "$workflow" = local && "$cwd" = "$profile/workspace" && "$demo" = 0 ]]; then managed=1; fi
+ dispatch=$("$node" --input-type=module - "$profile/agent/workflow.json" "$cwd/project" "$worker" "$managed" <<'JS'
+import {existsSync,lstatSync,readFileSync,writeFileSync} from "node:fs";
+const [file,projectRoot,worker,managed]=process.argv.slice(2);
+const connectors=worker==="1"||managed==="1"?{subagents:{enabled:true}}:undefined;
+if(!existsSync(file))writeFileSync(file,JSON.stringify({schemaVersion:3,projectRoot,connectors})+"\n",{flag:"wx",mode:0o600});
+if(!lstatSync(file).isFile()||JSON.parse(readFileSync(file,"utf8")).projectRoot!==projectRoot){
+ console.error("A different project is configured. Check agent/workflow.json before switching.");
+ process.exit(2);
+}
+if(worker==="1" && JSON.parse(readFileSync(file,"utf8")).connectors?.subagents?.enabled!==true){
+ console.error("Enable connectors.subagents.enabled in agent/workflow.json before opting into --workflow-worker. Existing settings were preserved.");
+ process.exit(2);
+}
+if(JSON.parse(readFileSync(file,"utf8")).connectors?.subagents?.enabled===true)console.log("enabled");
+JS
+ )
+ if [[ "$workflow" = local && "$dispatch" = enabled && "$demo" = 0 ]]; then args+=(--workflow-worker); fi
+ args+=(--workflow "$workflow")
+ if [[ "$workflow" = local ]]; then
+ args+=(--workflow-work-dir "$cwd/work")
+ fi
+fi
+fi
+cd -- "$cwd"
+# Preserve Pi's desktop paste on WSLg without inheriting the caller's
+# PATH, runtime directory, arbitrary displays or remote X server addresses.
+clipboard=()
+# These terminals forward both a right click and their own paste sequence.
+terminal_program=${TERM_PROGRAM:-}
+case "${terminal_program,,}" in
+  vscode|tabby|kitty|iterm.app|wezterm|ghostty|mintty|apple_terminal) clipboard+=("TERM_PROGRAM=${terminal_program,,}") ;;
+esac
+if [[ ${WSL_INTEROP:-} =~ ^/run/WSL/[0-9]+_interop$ && -S $WSL_INTEROP && ! -L $WSL_INTEROP ]]; then
+  clipboard+=("WSL_INTEROP=$WSL_INTEROP")
+fi
+[[ -z ${WT_SESSION:-} ]] || clipboard+=("WT_SESSION=1")
+[[ -z ${TMUX:-} ]] || clipboard+=("TMUX=1")
+[[ -z ${STY:-} ]] || clipboard+=("STY=1")
+case "${PHYS_GO_GRAPHICS:-}" in
+  sixel|off|kitty) clipboard+=("PHYS_GO_GRAPHICS=$PHYS_GO_GRAPHICS") ;;
+esac
+wayland=/mnt/wslg/runtime-dir/wayland-0
+if [[ ${WAYLAND_DISPLAY:-} == wayland-0 && -S $wayland && -O $wayland && ! -L $wayland ]]; then
+  clipboard+=("WAYLAND_DISPLAY=$wayland")
+fi
+if [[ ${DISPLAY:-} == :0 && -S /tmp/.X11-unix/X0 && -O /tmp/.X11-unix/X0 && ! -L /tmp/.X11-unix/X0 ]]; then
+  clipboard+=(DISPLAY=:0)
+fi
+# WSLg includes X11 paste but often lacks the command-line clipboard writers.
+if ! command -v wl-copy xclip xsel >/dev/null; then
+  clipboard+=(PI_CLIPBOARD_OSC52=1)
+fi
+if [[ -S "${SSH_AUTH_SOCK:-}" && -O "$SSH_AUTH_SOCK" ]]; then clipboard+=("PHYSGO_SSH_AGENT_SOCKET=$SSH_AUTH_SOCK"); fi
+exec env -i "${clipboard[@]}" HOME="$profile/home" TMPDIR="$profile/tmp" PI_CODING_AGENT_DIR="$profile/agent" \
+  PATH="$(dirname "$node"):$PATH" LANG=C.UTF-8 TERM="${TERM:-xterm-256color}" COLORTERM="${COLORTERM:-}" \
+  ${selected_state:+PHYSGO_SELECTED_STATE="$selected_state"} \
+  PHYSGO_DISPLAY_HOME="$original_home" PHYSGO_DATA_ROOT="$data_root" \
+  ${PHYSGO_PERSONAL_SKILLS:+PHYSGO_PERSONAL_SKILLS="$PHYSGO_PERSONAL_SKILLS"} \
+  ${PHYSGO_PROJECT_SKILLS:+PHYSGO_PROJECT_SKILLS="$PHYSGO_PROJECT_SKILLS"} \
+  "$node" "$entry" tui --cwd "$cwd" --agent-dir "$profile/agent" \
+  --home-dir "$profile/home" --tmp-dir "$profile/tmp" "${args[@]}" "${messages[@]}"

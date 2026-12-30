@@ -1,0 +1,43 @@
+# GitHub Actions / 引擎测试依赖锁定（P1-10；P1-07 0.9.7-prod-fix：全量 transitive 锁定 + SHA-256 hash + SBOM）
+# 用途：ci.yml 矩阵 job 安装（ci-gate [7/9] 引擎测试需要）；本地引擎测试同源。
+# 变更流程：升级依赖 → pip download 重解析 transitive 闭包 → 对每个 wheel 重新生成 hash
+#   （命令见下）→ 本地跑 ci-gate 全绿 → 提交本文件 → 提交后重跑
+#   python3 scripts/physgo/gen-sbom.py 更新 SBOM timestamp 并随附提交
+#   （gen-sbom 以本文件最近一次提交时间作 timestamp，故必须在提交后再生成一次）。
+# hash 生成（有网环境；以下按 linux x86_64 / Python 3.10 解析集；soupsieve 4.1.1 要求
+#   >=3.11.5，wheel 为 py3-none-any，CI 基准 3.13）：
+#   python3 -m pip download -r requirements-ci.txt -d /tmp/wheels
+#   python3 -m pip hash /tmp/wheels/<wheel>   # 输出 --hash=sha256:... 即下文逐行回填
+# 说明：hash 锁定 + SBOM 由 scripts/physgo/gen-sbom.py 消费（解析 `pkg==ver` 行与
+#   `--hash=sha256:...` 行生成 registry/sbom.cdx.json）。ci.yml 安装不传 --require-hashes；
+#   本地强校验可用 `python3 -m pip install --require-hashes -r requirements-ci.txt`。
+#   平台专有 wheel（charset-normalizer cp310 manylinux）hash 仅覆盖 Python 3.10 / linux x86_64，
+#   其他平台强校验时按上述流程补齐对应平台 wheel hash。
+
+# 直接依赖（ext 引擎 4 项）：
+requests==2.34.0 \
+    --hash=sha256:917520a21b767485ce7c588f4ebb917c436b24a31231b44228715eaeb5a52c60
+beautifulsoup4==4.11.1 \
+    --hash=sha256:58d5c3d29f5a36ffeb94f02f0d786cd53014cf9b3b3951d42e0080d8a9498d30
+websocket-client==1.9.0 \
+    --hash=sha256:af248a825037ef591efbf6ed20cc5faa03d3b47b9e5a2230a529eeee1c1fc3ef
+python-dateutil==2.8.2 \
+    --hash=sha256:961d03dc3453ebbc59dbdea9e4e11c5651520a876d0f4db161e8674aae935da9
+
+# transitive 闭包（pip download 实际解析集，全量锁定 + hash）：
+certifi==2026.10.18 \
+    --hash=sha256:73191c47aaa79da394e8fee2dbc2ec827432cab56311122c9e47abf79e390f62 \
+    --hash=sha256:b9995d97b64d0431a5af837d8ca8cd6238104d1f319f04bd93ea43124d6c861e
+charset-normalizer==3.5.1 \
+    --hash=sha256:96eefc178f8636b9c760c5829345307fd81cfae9ab1e80997dbddeb0f54ee9a3 \
+    --hash=sha256:c7b742bf31c88566b4bb6335a7f393bb322e580b6bb98df7bd0c25e6e3519ce8 \
+    --hash=sha256:b9af956078716df40d985fb0dfeb2c2120c5ca92ba4ff4b388acfd01cdc14d08 \
+    --hash=sha256:62b55f6722735a6c472f88361cde6640608773d9443cebdbb51abf436a1fcdd3
+idna==3.19 \
+    --hash=sha256:815e7be7a7806d54abb586dc943addc79e8b2ee16915059658cbeff4b1b43bf4
+six==1.17.0 \
+    --hash=sha256:4721f391ed90541fddacab5acf947aa0d3dc7d27b2e1e8eda2be8970586c3274
+soupsieve==4.1.1 \
+    --hash=sha256:8ff3422dab0b720fb667ee79864d80531a0e57994a13eb701697719ffcb751f6
+urllib3==2.8.0 \
+    --hash=sha256:0cf3cae568d36aa9576b28dfb35f11328f1cb974ca7647d9475ebb86c75ac6e3

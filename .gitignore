@@ -1,0 +1,61 @@
+node_modules
+dist/
+.artifacts/
+*.log
+.DS_Store
+*.tsbuildinfo
+# packages/*/node_modules/
+packages/*/dist/
+packages/*/dist-chrome/
+packages/*/dist-firefox/
+packages/ai/src/providers/.model-generation-*/
+*.cpuprofile
+
+# Environment
+.env
+
+# Editor files
+.vscode/
+.zed/
+.idea/
+.claude/
+*.swp
+*.swo
+*~
+
+# Package specific
+.npm/
+coverage/
+.nyc_output/
+.pi_config/
+tui-debug.log
+compaction-results/
+.opencode/
+syntax.jsonl
+out.jsonl
+pi-*.html
+out.html
+packages/coding-agent/binaries/
+packages/env/bin/
+packages/env/daemon/target/
+todo.md
+plans/
+.pi/hf-sessions/
+.pi/hf-sessions-backup/
+.pi/settings.json
+collect.sh
+packages/agent/docs/extensions/pi-server-artifact/index.md
+
+# PhysGoAgent additions
+.tmp/
+build/
+local/
+__pycache__/
+*.pyc
+
+# Local 0.0.1 run output and machine-specific rollback scripts
+/docs/archive/0.0.1/review-v*/*
+!/docs/archive/0.0.1/review-v*/REVIEW.md
+!/docs/archive/0.0.1/review-v29/CONTEXT-CLIPBOARD.md
+!/docs/archive/0.0.1/review-v29/HISTORY-AUDIT.md
+/docs/review-v41/

@@ -1,0 +1,157 @@
+# PhysGo
+
+**面向物理科研的终端 AI 工作环境（TUI harness）** · [English](README.en.md) · [下载 v0.1.0](https://github.com/RuitaoZ0187/PhysGo/releases/tag/v0.1.0)
+
+**仅适配 Linux。** 0.1.0 提供 Linux x86_64 包。Windows 用户可在 WSL2 的 Linux 发行版内运行。没有原生 Windows、macOS 或图形桌面版。
+
+PhysGo 把模型、终端工具、科研工作流和长期项目记录放在一个界面里。你可以在普通目录里读代码、做推导，也可以为一项研究建立可追溯的记录。隔几周再回来，先看上次的结论、限制与未解问题，再决定要继续哪一步。
+
+[下载安装](#下载安装) · [第一次研究](#第一次研究) · [科研仓库](#科研仓库) · [命令与侧栏](#命令与侧栏) · [子代理](#子代理) · [上下文压缩](#上下文压缩) · [从源码构建](#从源码构建)
+
+## 下载安装
+
+需要 Linux x86_64、Node.js **22.19+**（建议 24 LTS）、Python 3.10+、Bash、Git、GNU coreutils、findutils、tar、gzip 和 flock。受管 Shell 需要可用的 bubblewrap（`bwrap`）和用户命名空间。模型服务或本地模型需自行配置。
+
+直接下载 [Linux x86_64 运行包](https://github.com/RuitaoZ0187/PhysGo/releases/download/v0.1.0/PhysGo-0.1.0-linux-x86_64.tar.gz) 和 [SHA-256 校验文件](https://github.com/RuitaoZ0187/PhysGo/releases/download/v0.1.0/PhysGo-0.1.0-linux-x86_64.tar.gz.sha256)，放进同一空目录。也可在 Linux 终端一次完成下载与校验。
+
+```bash
+base=https://github.com/RuitaoZ0187/PhysGo/releases/download/v0.1.0
+file=PhysGo-0.1.0-linux-x86_64.tar.gz
+curl -fLO "$base/$file" &&
+curl -fLO "$base/$file.sha256" &&
+sha256sum -c "$file.sha256" &&
+tar -xzf "$file" &&
+cd 0.1.0 &&
+./runtime/manage verify
+```
+
+先试用，或直接安装到当前用户。安装无需 sudo。
+
+```bash
+./runtime/launch --demo
+# 退出后安装
+./runtime/manage install stable
+export PATH="$HOME/.local/bin:$PATH"
+physgo-stable doctor
+```
+
+日常使用时在研究目录运行 `physgo-stable`。如果希望用 `physgo`，确认没有同名命令后，在解压目录运行 `./runtime/manage claim stable`。可将上面的 PATH 设置加入 Shell 启动文件。
+
+升级时先用 `/quit` 退出该档所有终端，检查后台任务，再从新包运行 `./runtime/manage install stable`。在解压目录执行 `./runtime/manage status stable` 查看当前安装，`./runtime/manage rollback stable` 切回上一构建，`./runtime/manage uninstall stable` 移除安装入口。稳定档用户数据在 `~/.local/share/physgo-agent/stable/user/`，与开发档和试用档分开。
+
+## 第一次研究
+
+1. 在一个空目录里执行 `git init`，再执行 `physgo-stable`。已有研究仓库可直接从项目根目录启动。用 `/login` 配置服务，`/model` 选择模型，`/help` 查看当前可用命令。
+2. 如果想建立项目记录，告诉主对话「请初始化一个原生 PhysGo 项目，研究边界条件对有限尺寸拟合的影响。先给我看将创建哪些文件。」核对预览后确认。普通对话可跳过这一步。
+3. 例如，依次发送以下几条消息。先讨论方法，再批准要执行的具体计划。
+
+```text
+/wf-brain-storm 哪些有限尺寸效应可能让临界指数看起来漂移？
+/wf-discuss 记录两种解释，写明各自可被什么观测推翻。
+/wf-plan 用已有数据比较两个拟合窗口，保留原始数据和误差估计。
+/wf-run-plan 只执行刚才批准的计划，报告不支持假设的结果。
+/wf-save-work 只整理科研进展，保留反例和仍未解决的问题。
+```
+
+下次在同一目录执行 `/wf-resume-work`。阅读摘要并选择建议方向，或选「暂不继续」。想找回当时的逐句讨论，使用 `/resume` 或 `/search 关键词`。
+
+## 科研仓库
+
+一个原生项目可以包含以下内容。文件会按操作逐步出现。下例中的讨论号与计划号各自独立。
+
+```text
+my-study/
+├── state/state.json
+├── STATE.md
+├── CONTEXT.md
+├── ROADMAP.md
+├── phases/01-energy/
+│   ├── 01-01-DISCUSS.md
+│   └── 01-01-PLAN.md
+├── records/R1.json
+└── work/
+```
+
+| 位置 | 应该在这里找什么 |
+| --- | --- |
+| `state/state.json` | 项目、当前阶段、精选结果、决定、问题与待办的结构化状态 |
+| `STATE.md`、`CONTEXT.md`、`ROADMAP.md` | 当前研究概览、接续线索与阶段路线。编辑时保留受管区块标记 |
+| `phases/` | 讨论保留依据和分歧，计划列出目标、方法、完成条件及复核范围 |
+| `records/`、`work/` | 证据记录与工作产物。摘要应能指回原始数据、脚本、图表或反证 |
+
+已有 `PhysGo/state.json` 的项目继续使用兼容布局，例如 `PhysGo/phases/01-energy/01-PLAN.md` 和 `01-DISCUSSION.md`。无需为了恢复工作先迁移。两种状态并存时，用 `physgo-stable --layout native` 或 `--layout legacy` 明确选择本次入口。只检查项目可加 `--workflow read`。
+
+**对话、保存和验收是三件事。** 会话保留交流过程。Save Work 只将核对过的进展写入项目。验收另用 `/state review` 选择计划或阶段，检查证据后单独确认。保存成功不代表科研结论成立。
+
+## 命令与侧栏
+
+| 工作流 | 用法 |
+| --- | --- |
+| `/wf-health` | 只读检查状态、镜像、计划、证据关联与可识别的语义冲突。`--details` 展开报告。OK 仍可能有建议项，也不能证明物理结论正确 |
+| `/wf-resume-work` | 恢复停点，列出限制和可选方向。普通恢复不会主动巡检服务器 |
+| `/wf-brain-storm` | 探索假设、文献和反例，不创建正式记录 |
+| `/wf-discuss` | 整理讨论、来源与未决问题，预览后落档 |
+| `/wf-plan` | 创建或修订计划，核对受影响的评审范围 |
+| `/wf-run-plan` | 执行已批准的计划，记录过程与证据，停在待验收处 |
+| `/wf-save-work` | 默认整理当前会话。`--select` 进入选择，`--selected` 处理勾选项，`--no-change` 确认无需记录科研变化，`--maintain` 发起记录维护 |
+
+| 侧栏 | 操作 |
+| --- | --- |
+| **State** | `/state` 看已保存的内容。黄色表示当前会话待整理，红色表示有历史会话待整理。`S` 查看未保存会话，空格选择，`W` 准备保存，`I` 将无需保存的选区标为待确认。对科研条目按 `V` 切换结果视图，按 `@` 引用到主输入框 |
+| **Chat** | `/chat` 打开侧问，`/chat new` 新开线程。Enter 插话，未赶上本轮的输入进入后续队列。`Alt+S` 引用，`Alt+X` 中断 |
+| **Plan** | 查看当前任务及进度。用 `/todos` 检查任务，`/goal` 管理持续目标 |
+| **Subagents** | 查看代理状态、详情与返回结果。`/subagent` 打开角色设置 |
+| **Context** | `/context usage` 查看用量，`/context injections` 查看注入来源，`/context config` 调整显示。Next 为估算，Last 使用最近可用的实际用量 |
+
+`/sidebar` 管理侧栏。`Ctrl+O` 展开或折叠过程，`/paste-image` 附加剪贴板图片。`/name 名称` 命名会话。`/search` 默认搜索当前目录，`/search --all 关键词` 将范围扩到当前档其他工作区。`/skills` 查看可用方法，输入 `/` 查看补全。
+
+## 子代理
+
+Main 负责任务拆分、派发和交叉核实。Chat 是绑定主会话的独立对话。普通 Worker 可在授权范围内读写文件，Thinker 适合推导和方案比较，Reviewer 适合独立检查。只有 Main 可以派发，受管只读任务和独立审查保留各自限制。
+
+```text
+/subagent start reviewer 核对拟合窗口是否与计划一致，列出证据路径
+/subagent list
+/subagent send reviewer-1 补查误差条是否考虑了协方差
+/subagent stop reviewer-1
+```
+
+将 `reviewer-1` 换成列表中的实际别名。`clean` 从任务说明开始，`brief` 交接所需材料，`fork` 带入父对话上下文，长对话和图片会增加开销。并行时尽量让各代理负责不同文件。执行完成、报告格式警告和研究验收分别判断。
+
+## 上下文压缩
+
+长对话会占用模型窗口。自动模式先评估工具输出的占用，再在窗口压力升高时准备压缩。Working Checkpoint 留下当前任务、来源范围和更正线索，供下一轮继续工作。重要数字、单位、撤回和限制仍应回查原文。压缩不会自动更新项目的科研状态。
+
+- `/compaction config status` 查看配置，`/compaction preflight` 检查准备情况。
+- `/compaction config mode manual` 改为手动，`/compact` 主动压缩，`/compaction config mode auto` 恢复自动。
+- 需要持久交接时执行 `/wf-save-work`。有疑问时先查历史和证据，再更新结论。
+
+## 工作区与连接器
+
+工作区内的普通编辑可直接发生，建议使用 Git 管理重要改动。`/permissions` 查看或撤销本次授权。外部写入、远端修改与提交作业要核对实际目标、操作和范围。`/ssh` 查看当前环境的 OpenSSH 设置，WSL2 使用 Linux 侧配置。`/overleaf` 管理项目绑定和登录，先核对本地目录与远程差异。凭据只交给宿主登录界面，勿写入对话、项目文件或提交记录。
+
+`--offline` 限制联网工具，不能替代操作系统级断网。调用远程模型仍可能发送当前上下文。处理敏感资料前请核实所选模型、工具与权限。
+
+## 独立发行与隐私
+
+PhysGo 在本仓库编译随附的 Pi 派生内核，无需安装 Pi 或连接其服务。模型目录随版本提供。升级请从本仓库的 Releases 下载。没有上游自动更新、Radius 登录、会话分享或错误上报入口。
+
+需要留存对话时，可用 `/export session.html` 或 `/export session.jsonl` 写入允许的本地目录。导出文件可能包含研究内容，分享前请自行检查。MCP 登录使用所选服务器的动态注册或显式配置的客户端，依赖上游专属客户端元数据的服务需另行配置。
+
+## 从源码构建
+
+```bash
+git clone --branch v0.1.0 --depth 1 https://github.com/RuitaoZ0187/PhysGo.git
+cd PhysGo
+npm ci --ignore-scripts
+npm run build:product
+npm run check
+npm test
+mkdir -p .tmp/0.1.0
+bash scripts/stage-local.sh .tmp/0.1.0
+.tmp/0.1.0/runtime/launch --demo
+```
+
+`packages/cli` 组装宿主和交互界面。`contracts` 定义接口，`runtime` 调度运行，`features` 提供科研、权限、代理等能力，`ui` 负责终端组件。仓库包含构建所需的 Pi 内核源码与固定模型目录。运行包另附 `manifest.json` 和 `sbom.json`。
+
+基于 [Pi](https://github.com/earendil-works/pi) 构建。上游许可和各组件归属见 [LICENSE](LICENSE)、[licenses](licenses/) 和 [Workflow 引擎说明](packages/features/workflow/owner/SOURCE.md)。

@@ -1,0 +1,97 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://physgo/schemas/review/decision.schema.json",
+  "title": "PhysGo peer-review DECISION.json",
+  "description": "adjudicator 的最终裁决（v1.0.0-design §5.5）。acceptance 恒 false；recommendation 是 advisory。validator 必须重算：blocking = [f for f in effective_findings if f.effective_severity=='blocking' and f.verdict=='verified_defect']，并核对 stage_hashes/stage_chain 与 DECISION 冻结时的实际文件字节；ceiling：blocking 非空→只能 major_revision/reject；有 major 无 blocking→不得 accept；accept 要求 blocking=[] 且无 major。status=blocked 时 recommendation 只能 major_revision/reject。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "round",
+    "manuscript_sha256",
+    "review_root_sha256",
+    "status",
+    "effective_findings",
+    "blocking",
+    "recommendation",
+    "acceptance",
+    "stage_hashes",
+    "stage_chain"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "round": { "type": "string", "minLength": 1, "pattern": "^R[0-9]+$" },
+    "manuscript_sha256": { "$ref": "#/$defs/sha256" },
+    "review_root_sha256": { "$ref": "#/$defs/sha256" },
+    "status": { "enum": ["ok", "blocked"] },
+    "effective_findings": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/effectiveFinding" }
+    },
+    "blocking": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/effectiveFinding" }
+    },
+    "recommendation": {
+      "enum": ["accept", "minor_revision", "major_revision", "reject"]
+    },
+    "acceptance": { "const": false },
+    "stage_hashes": {
+      "type": "object",
+      "minProperties": 1,
+      "additionalProperties": { "$ref": "#/$defs/sha256" }
+    },
+    "stage_chain": {
+      "type": "array",
+      "minItems": 1,
+      "items": { "$ref": "#/$defs/chainLink" }
+    }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "seat": {
+      "enum": ["reader", "literature", "math", "physics", "significance"]
+    },
+    "effectiveFinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "finding_id",
+        "claim_id",
+        "verdict",
+        "effective_severity",
+        "reason"
+      ],
+      "properties": {
+        "finding_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+        },
+        "claim_id": { "type": "string", "minLength": 1 },
+        "verdict": {
+          "enum": ["verified_defect", "verified_question", "invalid", "unverified"]
+        },
+        "effective_severity": {
+          "enum": ["blocking", "major", "minor", "question", "none"]
+        },
+        "reason": { "type": "string", "minLength": 1 }
+      }
+    },
+    "chainLink": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["stage", "sha256", "prev_stage_sha256"],
+      "properties": {
+        "stage": { "$ref": "#/$defs/seat" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "prev_stage_sha256": {
+          "oneOf": [
+            { "$ref": "#/$defs/sha256" },
+            { "type": "null" }
+          ]
+        }
+      }
+    }
+  }
+}

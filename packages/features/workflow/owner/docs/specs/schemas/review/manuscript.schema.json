@@ -1,0 +1,57 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://physgo/schemas/review/manuscript.schema.json",
+  "title": "PhysGo peer-review MANUSCRIPT.json",
+  "description": "手稿包清单与边界声明（round 根；不在 inputs/，不列入自己的 files[]）。字段权威 = v1.0.0-design §5.5。path 是相对 inputs/ 的安全相对路径（不含前导 / 与 ..）。validator 另做：files 必须与 inputs/ 实际文件集合一致、sha256 重算比对。boundary.project_data_included 是作者自我声明，不是 validator 对“无项目数据混入”的证明。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "round",
+    "files",
+    "manuscript_sha256",
+    "review_root_sha256",
+    "boundary",
+    "created_at"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "round": { "type": "string", "minLength": 1, "pattern": "^R[0-9]+$" },
+    "files": {
+      "type": "array",
+      "minItems": 1,
+      "uniqueItems": true,
+      "items": { "$ref": "#/$defs/fileEntry" }
+    },
+    "manuscript_sha256": { "$ref": "#/$defs/sha256" },
+    "review_root_sha256": { "$ref": "#/$defs/sha256" },
+    "boundary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["project_data_included"],
+      "properties": {
+        "project_data_included": { "const": false }
+      }
+    },
+    "created_at": { "type": "string", "format": "date-time" }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "safeRelPath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+$",
+      "description": "相对 inputs/ 的安全路径：禁止绝对路径、. 段与 .. 逃逸。"
+    },
+    "fileEntry": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["path", "sha256", "bytes"],
+      "properties": {
+        "path": { "$ref": "#/$defs/safeRelPath" },
+        "sha256": { "$ref": "#/$defs/sha256" },
+        "bytes": { "type": "integer", "minimum": 0 }
+      }
+    }
+  }
+}

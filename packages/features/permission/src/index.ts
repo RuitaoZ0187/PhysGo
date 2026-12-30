@@ -1,0 +1,105 @@
+export { buildApprovalMessage } from "./approval.ts";
+export { type AuditInput, type AuditSessionSink, appendAudit, buildAuditRecord } from "./audit.ts";
+export { analyzeBash, type BashAnalyzeOptions, UNSUPPORTED_COMMANDS } from "./bash-parse.ts";
+export {
+	DEFAULT_APPROVAL_TIMEOUT_MS,
+	defaultConfig,
+	loadConfig,
+	MAX_APPROVAL_TIMEOUT_MS,
+	MIN_APPROVAL_TIMEOUT_MS,
+} from "./config.ts";
+export {
+	createManagedBuiltinToolsFeature,
+	MANAGED_BUILTIN_TOOL_NAMES,
+	type ManagedBuiltinToolsFeature,
+	type ManagedBuiltinToolsOptions,
+	readWorkspaceImage,
+} from "./managed-tools.ts";
+export {
+	buildWritableRoots,
+	canonicalize,
+	defaultHomeDir,
+	displayPath,
+	expandHomePath,
+	isDiscardDevice,
+	isPseudoPath,
+	isSystemRoot,
+	isUnsafeWriteSystemPath,
+	isWithin,
+	isWithinAnyRoots,
+	normalizeToolPath,
+	resolveAgainst,
+	resolveReadPath,
+	type TmpDirValidation,
+	validateTmpDir,
+	validateWorkspace,
+	type WorkspaceValidation,
+	type WritableRootsResult,
+} from "./paths.ts";
+export {
+	BACKGROUND_TOOLS,
+	CODE_PREFIX,
+	classifyTool,
+	decideBackgroundTool,
+	decideBash,
+	decideRead,
+	decideScan,
+	decideSubagentTool,
+	decideWebResearch,
+	decideWrite,
+	denyPowershell,
+	denyUnclassified,
+	formatReason,
+	SUBAGENT_TOOLS,
+	WEB_RESEARCH_TOOLS,
+} from "./policy.ts";
+export { assertOrdinaryTarget } from "./project-boundary.ts";
+export {
+	BASH_PATH,
+	type BashOperationsLike,
+	type BuildBwrapArgsOptions,
+	type BuildBwrapArgsResult,
+	BWRAP_PATH,
+	type BwrapProbeResult,
+	buildBwrapArgs,
+	checkTempRootSecretRisk,
+	findBwrap,
+	isVisibleInShell,
+	prepareApprovedTargets,
+	probeBwrap,
+	type RunBashOptions,
+	runBashSandboxed,
+	SAFE_DEFAULT_PATH,
+	SandboxLayoutError,
+	type SandboxRuntimeOptions,
+	SandboxUnavailableError,
+	sandboxExecOperations,
+	sanitizePathForBwrap,
+	type TempRootSecretRisk,
+} from "./sandbox.ts";
+export { buildSecretManifest, existingSecretMaskEntries, isSecretAncestor, matchSecret } from "./secrets.ts";
+export {
+	createPermissionService,
+	type PermissionService,
+	type PermissionServiceOptions,
+	type PermissionServiceSnapshot,
+} from "./service.ts";
+export { isTrustedPassThroughTool, TRUSTED_PASS_THROUGH_TOOLS } from "./trusted-tools.ts";
+export type {
+	BashAnalysis,
+	BashEffect,
+	BashEffectKind,
+	Config,
+	ConfigLoadResult,
+	ExistingSecretMask,
+	PolicyContext,
+	PolicyDecision,
+	PolicyPermissionRequest,
+	PreparedTarget,
+	RequestTarget,
+	SecretEntry,
+	SecretManifest,
+	SecretMatch,
+	TargetKind,
+	ToolCategory,
+} from "./types.ts";

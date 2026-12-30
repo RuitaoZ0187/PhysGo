@@ -1,0 +1,111 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://physgo/schemas/review/stage.schema.json",
+  "title": "PhysGo peer-review STAGE-<seat>.json",
+  "description": "单个席位的 stage 产物（v1.0.0-design §5.5）。席位只写自己的 STAGE-<seat>.json；setup 冻结后 stage 阶段不得改 inputs/config/claims 或上游 stage。prev_stage_sha256 首环为 null，validator 逐环校验 stage_chain。findings[].quote_hash = sha256(normalize_tex(quote))，validator 重算、禁止手写。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "round",
+    "manuscript_sha256",
+    "review_root_sha256",
+    "stage",
+    "seat",
+    "status",
+    "criteria_hash",
+    "prev_stage_sha256",
+    "input_hashes",
+    "findings",
+    "notes"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "round": { "type": "string", "minLength": 1, "pattern": "^R[0-9]+$" },
+    "manuscript_sha256": { "$ref": "#/$defs/sha256" },
+    "review_root_sha256": { "$ref": "#/$defs/sha256" },
+    "stage": { "$ref": "#/$defs/seat" },
+    "seat": { "$ref": "#/$defs/seat" },
+    "status": { "enum": ["ok", "failed", "invalid"] },
+    "criteria_hash": { "$ref": "#/$defs/sha256" },
+    "prev_stage_sha256": {
+      "oneOf": [
+        { "$ref": "#/$defs/sha256" },
+        { "type": "null" }
+      ]
+    },
+    "input_hashes": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["manuscript_sha256", "review_root_sha256"],
+      "properties": {
+        "manuscript_sha256": { "$ref": "#/$defs/sha256" },
+        "review_root_sha256": { "$ref": "#/$defs/sha256" }
+      }
+    },
+    "findings": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/finding" }
+    },
+    "notes": { "type": "string" }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "seat": {
+      "enum": ["reader", "literature", "math", "physics", "significance"]
+    },
+    "safeRelPath": {
+      "type": "string",
+      "minLength": 1,
+      "pattern": "^(?!/)(?!.*(?:^|/)\\.\\.(?:/|$)).+$"
+    },
+    "locator": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": ["file", "line_start", "line_end"],
+      "properties": {
+        "file": { "$ref": "#/$defs/safeRelPath" },
+        "line_start": { "type": "integer", "minimum": 1 },
+        "line_end": { "type": "integer", "minimum": 1 }
+      }
+    },
+    "finding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "finding_id",
+        "claim_id",
+        "severity",
+        "quote",
+        "locator",
+        "claim_type",
+        "basis",
+        "comparability",
+        "verdict",
+        "quote_hash"
+      ],
+      "properties": {
+        "finding_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+        },
+        "claim_id": { "type": "string", "minLength": 1 },
+        "severity": {
+          "enum": ["blocking", "major", "minor", "question"]
+        },
+        "quote": { "type": "string", "minLength": 1 },
+        "locator": { "$ref": "#/$defs/locator" },
+        "claim_type": {
+          "enum": ["theorem", "numerical", "interpretive", "definitional", "comparability"]
+        },
+        "basis": { "type": "string", "minLength": 1 },
+        "comparability": { "type": "string" },
+        "verdict": {
+          "enum": ["verified_defect", "verified_question", "invalid", "unverified"]
+        },
+        "quote_hash": { "$ref": "#/$defs/sha256" }
+      }
+    }
+  }
+}

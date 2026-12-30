@@ -1,0 +1,3 @@
+指定 NN-MM 直接 workflow_read op=run_plan plan=NN-MM。目标不明才查 state、phase，列候选澄清，缺材料按 planFile 补读。核对目标、批准版本、执行授权、完成标准、限制、specialist kind 与预算。版本未记录须核对批准依据，歧义、过期或阻塞先说明差异。仅 needs_init 时展示范围与预算，确认后 workflow_apply op=run_plan_init plan=NN-MM 一次，复用 run_state。ready 或初始化不授予执行权。
+按停点和已有证据推进未完成项。暂停、未知或在途先按原编号核实，不重派、不重置预算。小任务允许时 Main 直接做，按需分工。可调整方法，变更目标、定义或完成标准先修订重批。需派发、独立复核、对账或重绑时按需读 run-plan Skill 的既有项目段，受管子任务仅只读 clean，预约不算启动。
+workflow_apply op=run_plan_update plan=NN-MM 用 runPlanPatch.cursor、checkpoint（valid=true，evidence 列真实文件）记进度，再以 delivery.conditions 逐项核对 C 编号、证据、反例、限制和缺口，report.deliveryStatus 按实停在 partial 或 awaiting_acceptance。区分负结果与未决，不自动验收、关闭、保存或另启计划。

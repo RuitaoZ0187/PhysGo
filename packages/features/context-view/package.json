@@ -1,0 +1,133 @@
+{
+	"name": "@physgo/context-view",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"description": "Host-neutral context-view capture/measure/projection core (no UI or legacy Pi extension host imports)",
+	"types": "./src/index.ts",
+	"exports": {
+		".": {
+			"types": "./src/index.ts",
+			"import": "./src/index.ts"
+		},
+		"./injections": {
+			"types": "./src/injections.ts",
+			"import": "./src/injections.ts"
+		},
+		"./measure": {
+			"types": "./src/measure.ts",
+			"import": "./src/measure.ts"
+		},
+		"./message-preview": {
+			"types": "./src/message-preview.ts",
+			"import": "./src/message-preview.ts"
+		},
+		"./model": {
+			"types": "./src/model.ts",
+			"import": "./src/model.ts"
+		},
+		"./model-identity": {
+			"types": "./src/model-identity.ts",
+			"import": "./src/model-identity.ts"
+		},
+		"./pi-version": {
+			"types": "./src/pi-version.ts",
+			"import": "./src/pi-version.ts"
+		},
+		"./projection": {
+			"types": "./src/projection.ts",
+			"import": "./src/projection.ts"
+		},
+		"./prompt-additions": {
+			"types": "./src/prompt-additions.ts",
+			"import": "./src/prompt-additions.ts"
+		},
+		"./prompt-blocks": {
+			"types": "./src/prompt-blocks.ts",
+			"import": "./src/prompt-blocks.ts"
+		},
+		"./replay": {
+			"types": "./src/replay.ts",
+			"import": "./src/replay.ts"
+		},
+		"./snapshot": {
+			"types": "./src/snapshot.ts",
+			"import": "./src/snapshot.ts"
+		},
+		"./system-prompt-rows": {
+			"types": "./src/system-prompt-rows.ts",
+			"import": "./src/system-prompt-rows.ts"
+		},
+		"./text": {
+			"types": "./src/text.ts",
+			"import": "./src/text.ts"
+		},
+		"./token-diff": {
+			"types": "./src/token-diff.ts",
+			"import": "./src/token-diff.ts"
+		},
+		"./transcript": {
+			"types": "./src/transcript.ts",
+			"import": "./src/transcript.ts"
+		},
+		"./usage": {
+			"types": "./src/usage.ts",
+			"import": "./src/usage.ts"
+		},
+		"./capture/adjustments": {
+			"types": "./src/capture/adjustments.ts",
+			"import": "./src/capture/adjustments.ts"
+		},
+		"./capture/attribution": {
+			"types": "./src/capture/attribution.ts",
+			"import": "./src/capture/attribution.ts"
+		},
+		"./capture/builder": {
+			"types": "./src/capture/builder.ts",
+			"import": "./src/capture/builder.ts"
+		},
+		"./capture/diff": {
+			"types": "./src/capture/diff.ts",
+			"import": "./src/capture/diff.ts"
+		},
+		"./capture/dispatch": {
+			"types": "./src/capture/dispatch.ts",
+			"import": "./src/capture/dispatch.ts"
+		},
+		"./capture/guard": {
+			"types": "./src/capture/guard.ts",
+			"import": "./src/capture/guard.ts"
+		},
+		"./capture/messages": {
+			"types": "./src/capture/messages.ts",
+			"import": "./src/capture/messages.ts"
+		},
+		"./capture/payload": {
+			"types": "./src/capture/payload.ts",
+			"import": "./src/capture/payload.ts"
+		},
+		"./capture/redact": {
+			"types": "./src/capture/redact.ts",
+			"import": "./src/capture/redact.ts"
+		},
+		"./capture/request": {
+			"types": "./src/capture/request.ts",
+			"import": "./src/capture/request.ts"
+		},
+		"./capture/tools": {
+			"types": "./src/capture/tools.ts",
+			"import": "./src/capture/tools.ts"
+		},
+		"./capture/tracker": {
+			"types": "./src/capture/tracker.ts",
+			"import": "./src/capture/tracker.ts"
+		}
+	},
+	"dependencies": {
+		"@earendil-works/pi-ai": "1.10.0",
+		"@earendil-works/pi-coding-agent": "1.10.0"
+	},
+	"scripts": {
+		"test": "node --test --test-reporter=dot --test-reporter-destination=stdout test/*.test.ts"
+	}
+}

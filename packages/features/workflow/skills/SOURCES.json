@@ -1,0 +1,72 @@
+{
+  "source": "packages/features/workflow/skills",
+  "package": {
+    "name": "@physgo/workflow-skills",
+    "version": "0.0.3",
+    "private": true,
+    "pi.skills": [
+      "./skills"
+    ]
+  },
+  "provenance": "First-party Workflow capability-group method skills from the local source workspace.",
+  "license": "First-party product content; no separate license is declared for these skills.",
+  "modifications": "Local PhysGoAgent adaptation: method bodies are usable on demand without workflow tools, legacy capability names are aliases only, and the materials library skill was removed.",
+  "scope": "Guidance only. The host controls skill activation, tool access, approval and all project writes.",
+  "verify": "sha256sum --check --strict SHA256SUMS",
+  "skills": [
+    {
+      "name": "computation",
+      "file": "computation/SKILL.md",
+      "bytes": 15814,
+      "sha256": "bd3b9ea0c21d90ad432d4510b2b53aec92bcfe2b6092de5fb8ed541a6bda6265"
+    },
+    {
+      "name": "connectors",
+      "file": "connectors/SKILL.md",
+      "bytes": 16189,
+      "sha256": "0506a22e23361140d6671437e40d212137001ce1a69045ca94587530f814f5bb"
+    },
+    {
+      "name": "derivation",
+      "file": "derivation/SKILL.md",
+      "bytes": 9296,
+      "sha256": "07a5343ccad63b19678e7e0b1d404b932cbecedf1075f572ad888b98ce569cc0"
+    },
+    {
+      "name": "literature",
+      "file": "literature/SKILL.md",
+      "bytes": 10727,
+      "sha256": "af3e4b93c4eaefaf410cee25c464f663ef93aa894343eee7bce01c39f6d4d2e8"
+    },
+    {
+      "name": "manuscript",
+      "file": "manuscript/SKILL.md",
+      "bytes": 13186,
+      "sha256": "96dca98db098df7c733d58765ca6ed4428a4795eef6830a1702842f1413e7a63"
+    },
+    {
+      "name": "project-state",
+      "file": "project-state/SKILL.md",
+      "bytes": 3512,
+      "sha256": "4b7ac6898cab54c0abdfaadbd43cfec6fcc638a2c0bec6c6692ea83de01b4fc8"
+    },
+    {
+      "name": "review",
+      "file": "review/SKILL.md",
+      "bytes": 6343,
+      "sha256": "fad796f06526339eebd46ece5ab2c963b5496a7c44b5f53be37d4772df620454"
+    },
+    {
+      "name": "run-plan",
+      "file": "run-plan/SKILL.md",
+      "bytes": 6562,
+      "sha256": "0184caeaf33dae6c48273231f569463203e0440767bcc00bedcb9435f58e61fc"
+    },
+    {
+      "name": "workflow",
+      "file": "workflow/SKILL.md",
+      "bytes": 2373,
+      "sha256": "041c228aa571b7f981333dd5c303b1870346c606a6ccdc4dad16aa8ae142331b"
+    }
+  ]
+}

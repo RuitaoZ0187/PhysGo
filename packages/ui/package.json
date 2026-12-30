@@ -1,0 +1,59 @@
+{
+	"name": "@physgo/ui",
+	"version": "0.1.0",
+	"private": true,
+	"type": "module",
+	"description": "Shared PhysGo UI primitives: transcript/subagent rendering, dialog broker/controller/views and text helpers",
+	"types": "./src/index.ts",
+	"exports": {
+		".": {
+			"types": "./src/index.ts",
+			"import": "./src/index.ts"
+		},
+		"./prompt-context": "./src/prompt-context.ts",
+		"./agent-overview": "./src/subagent-overview.ts",
+		"./agent-settings": "./src/agent-settings.ts",
+		"./context-injections": "./src/context-view/ui/injections-view.ts",
+		"./context-markers": "./src/context-view/ui/markers.ts",
+		"./context-blocks": "./src/context-view/ui/usage-preview.ts",
+		"./context-search": "./src/context-view/ui/search.ts",
+		"./context-config": "./src/context-view/config.ts",
+		"./context-colors": "./src/context-view/ui/color.ts",
+		"./usage-map": "./src/context-view/ui/usage-map.ts",
+		"./legacy-pi-host": {
+			"types": "./src/legacy-pi-host.ts",
+			"import": "./src/legacy-pi-host.ts"
+		},
+		"./diff-document": {
+			"types": "./src/diff-document.ts",
+			"import": "./src/diff-document.ts"
+		},
+		"./dialog-view-native": {
+			"types": "./src/dialog-view-native.ts",
+			"import": "./src/dialog-view-native.ts"
+		},
+		"./transcript-view": {
+			"types": "./src/transcript-view.ts",
+			"import": "./src/transcript-view.ts"
+		},
+		"./transcript-overlay": {
+			"types": "./src/transcript-overlay.ts",
+			"import": "./src/transcript-overlay.ts"
+		}
+	},
+	"dependencies": {
+		"@physgo/ask-user": "0.1.0",
+		"@physgo/background": "0.1.0",
+		"@physgo/context-view": "0.1.0",
+		"@physgo/contracts": "0.1.0",
+		"@physgo/subagents": "0.1.0",
+		"@physgo/todo": "0.1.0",
+		"@earendil-works/pi-ai": "1.10.0",
+		"@earendil-works/pi-coding-agent": "1.10.0",
+		"@earendil-works/pi-tui": "1.10.0",
+		"diff": "8.0.4"
+	},
+	"scripts": {
+		"test": "node --test --test-reporter=dot --test-reporter-destination=stdout test/*.test.ts"
+	}
+}

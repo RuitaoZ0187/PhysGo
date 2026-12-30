@@ -1,0 +1,12 @@
+{
+	"extends": "./tsconfig.json",
+	"include": [
+		"packages/*/src/**/*",
+		"packages/cli/test/**/*",
+		"packages/runtime/test/**/*",
+		"packages/contracts/test/**/*",
+		"packages/ui/test/**/*",
+		"packages/features/*/src/**/*",
+		"packages/features/*/test/**/*"
+	]
+}

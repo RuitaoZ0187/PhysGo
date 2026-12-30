@@ -1,0 +1,75 @@
+{
+  "$schema": "https://json-schema.org/draft/2020-12/schema",
+  "$id": "https://physgo/schemas/review/finding-audit.schema.json",
+  "title": "PhysGo peer-review FINDING-AUDIT.json",
+  "description": "finding-auditor 合并所有 draft 并逐条裁决（v1.0.0-design §5.3/§5.5）。只有 verified_defect 可赋 effective_severity=blocking/major；verified_question 进 Questions（effective_severity=question）；invalid 丢弃；unverified 不算 finding（二者 effective_severity=none）。summary 计数由 validator 重算。",
+  "type": "object",
+  "additionalProperties": false,
+  "required": [
+    "schema_version",
+    "round",
+    "manuscript_sha256",
+    "review_root_sha256",
+    "findings",
+    "summary"
+  ],
+  "properties": {
+    "schema_version": { "const": 1 },
+    "round": { "type": "string", "minLength": 1, "pattern": "^R[0-9]+$" },
+    "manuscript_sha256": { "$ref": "#/$defs/sha256" },
+    "review_root_sha256": { "$ref": "#/$defs/sha256" },
+    "findings": {
+      "type": "array",
+      "items": { "$ref": "#/$defs/auditFinding" }
+    },
+    "summary": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "verified_defect",
+        "verified_question",
+        "invalid",
+        "unverified"
+      ],
+      "properties": {
+        "verified_defect": { "type": "integer", "minimum": 0 },
+        "verified_question": { "type": "integer", "minimum": 0 },
+        "invalid": { "type": "integer", "minimum": 0 },
+        "unverified": { "type": "integer", "minimum": 0 }
+      }
+    }
+  },
+  "$defs": {
+    "sha256": { "type": "string", "pattern": "^[0-9a-f]{64}$" },
+    "auditFinding": {
+      "type": "object",
+      "additionalProperties": false,
+      "required": [
+        "finding_id",
+        "claim_id",
+        "verdict",
+        "basis",
+        "comparability",
+        "effective_severity",
+        "reason"
+      ],
+      "properties": {
+        "finding_id": {
+          "type": "string",
+          "minLength": 1,
+          "pattern": "^[A-Za-z0-9][A-Za-z0-9._-]*$"
+        },
+        "claim_id": { "type": "string", "minLength": 1 },
+        "verdict": {
+          "enum": ["verified_defect", "verified_question", "invalid", "unverified"]
+        },
+        "basis": { "type": "string", "minLength": 1 },
+        "comparability": { "type": "string" },
+        "effective_severity": {
+          "enum": ["blocking", "major", "minor", "question", "none"]
+        },
+        "reason": { "type": "string", "minLength": 1 }
+      }
+    }
+  }
+}
