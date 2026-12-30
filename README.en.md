@@ -2,7 +2,7 @@
 
 **PhysGo — Your personal physics agent.**
 
-**A terminal AI harness for physics research** · [简体中文](README.md) · [Download v0.1.0](https://github.com/RuitaoZ0187/PhysGo/releases/tag/v0.1.0)
+**A terminal AI harness for physics research** · [简体中文](README.md)
 
 **Linux only.** The 0.1.0 release targets Linux x86_64. On Windows, run it inside a Linux distribution under WSL2. PhysGo has a text user interface (TUI). There is no native Windows, macOS or graphical desktop build.
 
@@ -20,15 +20,11 @@ You choose the question, the computing budget and when to change course. Start w
 | Long investigations | Compact a long conversation around the physics, revisit earlier corrections and save selected findings and open questions across sessions. |
 | Manuscripts | Edit LaTeX, check figures and citations, inspect a diff and sync the manuscript with Overleaf. |
 
-[Install](#install) · [First study](#first-study) · [Research repository](#research-repository) · [Servers and Overleaf](#servers-and-overleaf) · [Commands and sidebar](#commands-and-sidebar) · [Subagents](#subagents) · [Context compaction](#context-compaction) · [Build from source](#build-from-source)
+[Install](#install) · [First study](#first-study) · [Research repository](#research-repository) · [Servers and Overleaf](#servers-and-overleaf) · [Commands and sidebar](#commands-and-sidebar) · [Subagents](#subagents) · [Context compaction](#context-compaction)
 
 ## Install
 
 You need Linux x86_64, Node.js **22.19+** (24 LTS recommended), Python 3.10+, Bash, Git, GNU coreutils, findutils, tar, gzip and flock. The managed shell requires bubblewrap (`bwrap`) and working user namespaces. Configure your own model provider or local model.
-
-### Install with npm
-
-Use a user-writable npm prefix and check that the `physgo` command is free. This downloads the self-contained package from GitHub Releases.
 
 ```bash
 npm install -g https://github.com/RuitaoZ0187/PhysGo/releases/download/v0.1.0/physgo-0.1.0.tgz
@@ -36,40 +32,11 @@ physgo --version
 physgo doctor
 ```
 
-Run `physgo` in your project. Substitute `physgo` for `physgo-stable` in the examples below. The first launch unpacks the embedded runtime locally. npm keeps a separate profile at `~/.local/share/physgo-agent/stable.npm/user/`. Remove the command with `npm uninstall -g physgo`. User data and the runtime cache remain.
-
-### Install from the Linux archive
-
-Download the [Linux x86_64 archive](https://github.com/RuitaoZ0187/PhysGo/releases/download/v0.1.0/PhysGo-0.1.0-linux-x86_64.tar.gz) and [SHA-256 checksum](https://github.com/RuitaoZ0187/PhysGo/releases/download/v0.1.0/PhysGo-0.1.0-linux-x86_64.tar.gz.sha256) into an empty directory. Alternatively, download and verify both in a Linux terminal.
-
-```bash
-base=https://github.com/RuitaoZ0187/PhysGo/releases/download/v0.1.0
-file=PhysGo-0.1.0-linux-x86_64.tar.gz
-curl -fLO "$base/$file" &&
-curl -fLO "$base/$file.sha256" &&
-sha256sum -c "$file.sha256" &&
-tar -xzf "$file" &&
-cd 0.1.0 &&
-./runtime/manage verify
-```
-
-Try the demo or install for the current user. No sudo is needed.
-
-```bash
-./runtime/launch --demo
-# After leaving the demo
-./runtime/manage install stable
-export PATH="$HOME/.local/bin:$PATH"
-physgo-stable doctor
-```
-
-Run `physgo-stable` in your research directory. To use the shorter command `physgo`, run `./runtime/manage claim stable` from the extracted directory if the name is free. Add the PATH setting to your shell startup file as needed.
-
-Before upgrading, use `/quit` to exit all terminals on that channel and check background jobs. Run `./runtime/manage install stable` from the new archive. Use `./runtime/manage status stable` to inspect the installation, `./runtime/manage rollback stable` to switch back and `./runtime/manage uninstall stable` to remove the installed entry. Stable user data lives under `~/.local/share/physgo-agent/stable/user/`, separate from development and trial profiles.
+Run `physgo` in your project. On first launch it unpacks the bundled runtime locally. The npm profile lives in `~/.local/share/physgo-agent/stable.npm/user/`. Removing the command with `npm uninstall -g physgo` preserves your profile and runtime cache.
 
 ## First study
 
-1. Run `git init` in an empty directory, then `physgo-stable`. For an existing study, start in the project root. Configure a provider with `/login`, select a model with `/model` and type `/help` to see available commands.
+1. Run `git init` in an empty directory, then `physgo`. For an existing study, start in the project root. Configure a provider with `/login`, select a model with `/model` and type `/help` to see available commands.
 2. To keep durable records, ask Main to “Initialize a native PhysGo project to investigate boundary effects in finite-size fits. Show the proposed files first.” Review the preview before confirming. Skip initialization for ordinary conversations.
 3. Send the following messages one at a time. Discuss the method first, then approve a specific plan before executing it.
 
@@ -108,7 +75,7 @@ my-study/
 | `phases/01-energy/work/` | Phase-specific scripts, calculations, figures and checkpoints |
 | `records/R1.json` | A project evidence record. Keep links to the original data, scripts and counterevidence |
 
-Existing `PhysGo/state.json` repositories keep their compatible layout, including files such as `PhysGo/phases/01-energy/01-PLAN.md` and `01-DISCUSSION.md`. They can resume without migration. When both layouts are present, choose `physgo-stable --layout native` or `--layout legacy` for this launch. Add `--workflow read` for read-only workflow inspection.
+Existing `PhysGo/state.json` repositories keep their compatible layout, including files such as `PhysGo/phases/01-energy/01-PLAN.md` and `01-DISCUSSION.md`. They can resume without migration. When both layouts are present, choose `physgo --layout native` or `--layout legacy` for this launch. Add `--workflow read` for read-only workflow inspection.
 
 **Conversation, saving and acceptance are separate.** Sessions retain the exchange. Save Work records reviewed progress. Use `/state review` to choose a plan or phase, inspect evidence and confirm acceptance separately. A successful save does not validate a scientific claim.
 
@@ -185,23 +152,11 @@ Ordinary workspace edits can take effect directly. Keep important work under ver
 
 ## Independent distribution and privacy
 
-PhysGo builds its Pi-derived kernel from this repository. No Pi installation or upstream service is required. Each release bundles its model catalog. Get updates from this repository’s Releases page. The product has no upstream updater, Radius sign-in, session sharing or bug upload commands.
+PhysGo builds its Pi-derived kernel from this repository. No Pi installation or upstream service is required. Each release bundles its model catalog. The product has no upstream updater, Radius sign-in, session sharing or bug upload commands.
 
 Use `/export session.html` or `/export session.jsonl` for a local copy in an authorized directory. Review exported research material before sharing it. MCP sign-in uses dynamic registration with your server or a configured client. Servers relying on upstream client metadata may need separate configuration.
 
-## Build from source
-
-```bash
-git clone --branch v0.1.0 --depth 1 https://github.com/RuitaoZ0187/PhysGo.git
-cd PhysGo
-npm ci --ignore-scripts
-npm run build:product
-npm run check
-npm test
-mkdir -p .tmp/0.1.0
-bash scripts/stage-local.sh .tmp/0.1.0
-.tmp/0.1.0/runtime/launch --demo
-```
+## Components and licenses
 
 `packages/cli` assembles the host and terminal. `contracts` defines interfaces, `runtime` coordinates execution, `features` implements research, permissions and agents, and `ui` provides terminal components. The source includes the required Pi kernel packages and a pinned model catalog. The distribution includes `manifest.json` and `sbom.json`.
 

@@ -2,7 +2,7 @@
 
 **PhysGo — Your personal physics agent.**
 
-**面向物理科研的终端 AI 工作环境（TUI harness）** · [English](README.en.md) · [下载 v0.1.0](https://github.com/RuitaoZ0187/PhysGo/releases/tag/v0.1.0)
+**面向物理科研的终端 AI 工作环境（TUI harness）** · [English](README.en.md)
 
 **仅适配 Linux。** 0.1.0 提供 Linux x86_64 包。Windows 用户可在 WSL2 的 Linux 发行版内运行。没有原生 Windows、macOS 或图形桌面版。
 
@@ -20,15 +20,11 @@
 | 长期研究 | 按物理问题整理长对话，回查更正和撤回，跨会话保存精选结果与未决问题。 |
 | 论文写作 | 编辑 LaTeX，核对图表和引用，比较差异后同步稿件到 Overleaf。 |
 
-[下载安装](#下载安装) · [第一次研究](#第一次研究) · [科研仓库](#科研仓库) · [服务器与 Overleaf](#服务器与-overleaf) · [命令与侧栏](#命令与侧栏) · [子代理](#子代理) · [上下文压缩](#上下文压缩) · [从源码构建](#从源码构建)
+[下载安装](#下载安装) · [第一次研究](#第一次研究) · [科研仓库](#科研仓库) · [服务器与 Overleaf](#服务器与-overleaf) · [命令与侧栏](#命令与侧栏) · [子代理](#子代理) · [上下文压缩](#上下文压缩)
 
 ## 下载安装
 
 需要 Linux x86_64、Node.js **22.19+**（建议 24 LTS）、Python 3.10+、Bash、Git、GNU coreutils、findutils、tar、gzip 和 flock。受管 Shell 需要可用的 bubblewrap（`bwrap`）和用户命名空间。模型服务或本地模型需自行配置。
-
-### 用 npm 安装
-
-使用当前用户可写的 npm 全局目录，先确认没有同名的 `physgo` 命令。下列命令直接从 GitHub Releases 安装完整运行包。
 
 ```bash
 npm install -g https://github.com/RuitaoZ0187/PhysGo/releases/download/v0.1.0/physgo-0.1.0.tgz
@@ -36,40 +32,11 @@ physgo --version
 physgo doctor
 ```
 
-在项目目录运行 `physgo` 即可。下文示例中的 `physgo-stable` 换成 `physgo`。首次启动会在本地解压内置运行包。npm 版使用独立档案 `~/.local/share/physgo-agent/stable.npm/user/`。用 `npm uninstall -g physgo` 卸载命令，保留用户数据和运行缓存。
-
-### 下载 Linux 压缩包
-
-直接下载 [Linux x86_64 运行包](https://github.com/RuitaoZ0187/PhysGo/releases/download/v0.1.0/PhysGo-0.1.0-linux-x86_64.tar.gz) 和 [SHA-256 校验文件](https://github.com/RuitaoZ0187/PhysGo/releases/download/v0.1.0/PhysGo-0.1.0-linux-x86_64.tar.gz.sha256)，放进同一空目录。也可在 Linux 终端一次完成下载与校验。
-
-```bash
-base=https://github.com/RuitaoZ0187/PhysGo/releases/download/v0.1.0
-file=PhysGo-0.1.0-linux-x86_64.tar.gz
-curl -fLO "$base/$file" &&
-curl -fLO "$base/$file.sha256" &&
-sha256sum -c "$file.sha256" &&
-tar -xzf "$file" &&
-cd 0.1.0 &&
-./runtime/manage verify
-```
-
-先试用，或直接安装到当前用户。安装无需 sudo。
-
-```bash
-./runtime/launch --demo
-# 退出后安装
-./runtime/manage install stable
-export PATH="$HOME/.local/bin:$PATH"
-physgo-stable doctor
-```
-
-日常使用时在研究目录运行 `physgo-stable`。如果希望用 `physgo`，确认没有同名命令后，在解压目录运行 `./runtime/manage claim stable`。可将上面的 PATH 设置加入 Shell 启动文件。
-
-升级时先用 `/quit` 退出该档所有终端，检查后台任务，再从新包运行 `./runtime/manage install stable`。在解压目录执行 `./runtime/manage status stable` 查看当前安装，`./runtime/manage rollback stable` 切回上一构建，`./runtime/manage uninstall stable` 移除安装入口。稳定档用户数据在 `~/.local/share/physgo-agent/stable/user/`，与开发档和试用档分开。
+在研究目录运行 `physgo`。首次启动会在本地解压内置运行包，用户档案保存在 `~/.local/share/physgo-agent/stable.npm/user/`。用 `npm uninstall -g physgo` 卸载命令，保留用户档案和运行缓存。
 
 ## 第一次研究
 
-1. 在一个空目录里执行 `git init`，再执行 `physgo-stable`。已有研究仓库可直接从项目根目录启动。用 `/login` 配置服务，`/model` 选择模型，`/help` 查看当前可用命令。
+1. 在一个空目录里执行 `git init`，再执行 `physgo`。已有研究仓库可直接从项目根目录启动。用 `/login` 配置服务，`/model` 选择模型，`/help` 查看当前可用命令。
 2. 如果想建立项目记录，告诉主对话「请初始化一个原生 PhysGo 项目，研究边界条件对有限尺寸拟合的影响。先给我看将创建哪些文件。」核对预览后确认。普通对话可跳过这一步。
 3. 例如，依次发送以下几条消息。先讨论方法，再批准要执行的具体计划。
 
@@ -108,7 +75,7 @@ my-study/
 | `phases/01-energy/work/` | 当前阶段的计算脚本、拟合结果、图表和检查点 |
 | `records/R1.json` | 项目级证据记录，保留原始数据、脚本和反证的出处 |
 
-已有 `PhysGo/state.json` 的项目继续使用兼容布局，例如 `PhysGo/phases/01-energy/01-PLAN.md` 和 `01-DISCUSSION.md`。无需为了恢复工作先迁移。两种状态并存时，用 `physgo-stable --layout native` 或 `--layout legacy` 明确选择本次入口。只检查项目可加 `--workflow read`。
+已有 `PhysGo/state.json` 的项目继续使用兼容布局，例如 `PhysGo/phases/01-energy/01-PLAN.md` 和 `01-DISCUSSION.md`。无需为了恢复工作先迁移。两种状态并存时，用 `physgo --layout native` 或 `--layout legacy` 明确选择本次入口。只检查项目可加 `--workflow read`。
 
 **对话、保存和验收是三件事。** 会话保留交流过程。Save Work 只将核对过的进展写入项目。验收另用 `/state review` 选择计划或阶段，检查证据后单独确认。保存成功不代表科研结论成立。
 
@@ -185,23 +152,11 @@ Main 负责任务拆分、派发和交叉核实。Chat 是绑定主会话的独�
 
 ## 独立发行与隐私
 
-PhysGo 在本仓库编译随附的 Pi 派生内核，无需安装 Pi 或连接其服务。模型目录随版本提供。升级请从本仓库的 Releases 下载。没有上游自动更新、Radius 登录、会话分享或错误上报入口。
+PhysGo 在本仓库编译随附的 Pi 派生内核，无需安装 Pi 或连接其服务。模型目录随版本提供。没有上游自动更新、Radius 登录、会话分享或错误上报入口。
 
 需要留存对话时，可用 `/export session.html` 或 `/export session.jsonl` 写入允许的本地目录。导出文件可能包含研究内容，分享前请自行检查。MCP 登录使用所选服务器的动态注册或显式配置的客户端，依赖上游专属客户端元数据的服务需另行配置。
 
-## 从源码构建
-
-```bash
-git clone --branch v0.1.0 --depth 1 https://github.com/RuitaoZ0187/PhysGo.git
-cd PhysGo
-npm ci --ignore-scripts
-npm run build:product
-npm run check
-npm test
-mkdir -p .tmp/0.1.0
-bash scripts/stage-local.sh .tmp/0.1.0
-.tmp/0.1.0/runtime/launch --demo
-```
+## 组件与许可
 
 `packages/cli` 组装宿主和交互界面。`contracts` 定义接口，`runtime` 调度运行，`features` 提供科研、权限、代理等能力，`ui` 负责终端组件。仓库包含构建所需的 Pi 内核源码与固定模型目录。运行包另附 `manifest.json` 和 `sbom.json`。
 
