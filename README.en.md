@@ -1,10 +1,24 @@
 # PhysGo
 
+**PhysGo — Your personal physics agent.**
+
 **A terminal AI harness for physics research** · [简体中文](README.md) · [Download v0.1.0](https://github.com/RuitaoZ0187/PhysGo/releases/tag/v0.1.0)
 
 **Linux only.** The 0.1.0 release targets Linux x86_64. On Windows, run it inside a Linux distribution under WSL2. PhysGo has a text user interface (TUI). There is no native Windows, macOS or graphical desktop build.
 
-PhysGo brings models, terminal tools, research workflows and persistent project records into one interface. Use an ordinary directory to explore a derivation or inspect code, or keep a research project with traceable decisions. When you return weeks later, review the findings, limitations and open questions before deciding what to do next.
+*Why did we exclude the smallest lattice size from the fit? Does that reason still hold with periodic boundaries?* PhysGo helps you pick up a physics problem weeks later, with the assumptions, rejected approaches and evidence behind the last decision.
+
+You choose the question, the computing budget and when to change course. Start with a quick calculation or a paper. Record a discussion when it becomes worth revisiting. You can pause a plan, question its assumptions or ask for a report without saving anything.
+
+**Bring your Pi models and gateways.** PhysGo uses [`pi-ai`](packages/ai), the model layer shared with Pi. Use `/login` to connect a provider and `/model` to choose a model from this release’s catalog. Already using an OpenAI Chat Completions-compatible proxy with Pi? Reuse its endpoint and model ID with `/login custom`. Use `/login custom vision` for models that accept images. PhysGo keeps its own credentials. Use HTTPS for remote gateways or a loopback address for a local server.
+
+| Research task | What you can do in PhysGo |
+| --- | --- |
+| Literature and derivations | Find papers, trace a claim to its source and check units, boundary conditions and limiting cases. |
+| Numerical work | Edit code, run jobs in the background, inspect logs and move inputs and results over SSH. |
+| Independent checks | Give a reviewer the raw data without the main conversation’s interpretation. Let a second agent test another fit window. |
+| Long investigations | Compact a long conversation around the physics, revisit earlier corrections and save selected findings and open questions across sessions. |
+| Manuscripts | Edit LaTeX, check figures and citations, inspect a diff and sync the manuscript with Overleaf. |
 
 [Install](#install) · [First study](#first-study) · [Research repository](#research-repository) · [Servers and Overleaf](#servers-and-overleaf) · [Commands and sidebar](#commands-and-sidebar) · [Subagents](#subagents) · [Context compaction](#context-compaction) · [Build from source](#build-from-source)
 
@@ -143,11 +157,21 @@ Main delegates work and checks the results. Chat is a separate conversation link
 /subagent stop reviewer-1
 ```
 
-Replace `reviewer-1` with the actual alias. `clean` starts from a task description, `brief` passes selected material and `fork` carries parent context. Long histories and images increase the cost of a fork. Assign different files to concurrent writers. Check execution status, report warnings and research acceptance separately.
+Replace `reviewer-1` with the actual alias. Each subagent works in a separate conversation. Choose how much background to pass for each task.
+
+| Context | What a new agent receives | Example |
+| --- | --- | --- |
+| `clean` | A self-contained assignment without the parent transcript | Refit the raw data without seeing Main’s preferred exponent. |
+| `brief` | The assignment and a handoff written by Main | Vary the fit window using the same units, covariance matrix and exclusions. |
+| `fork` | The completed turns of the parent conversation, excluding the turn in progress | Continue a derivation whose notation evolved over several turns. |
+
+Agents can share workspace files. For an independent check, use a fresh agent and choose the inputs carefully. A report on disk may already reveal the expected answer. Keep concurrent writers on different files. Long histories and images make a fork more expensive.
 
 ## Context compaction
 
-Automatic mode first evaluates tool output size, then prepares compaction as window pressure rises. A Working Checkpoint carries task state, source ranges and corrections into later turns. Verify important numbers, units, retractions and limits against the original evidence. Compaction leaves durable research state unchanged.
+**A checkpoint for physics work.** As the model window fills, automatic mode assesses tool output and prepares a Working Checkpoint. It tracks the question and constraints, assumptions and intermediate results, rejected approaches, evidence, open questions and pointers to original messages or files.
+
+Suppose a fit first included `L = 8`, then a normalization error led you to withdraw that fit. The distinction between the trial fit and the one you still use matters. Ask PhysGo to trace the correction back to your message and the run log. Its read-only `session_recall` tool can revisit eligible messages from the current branch even after compaction. Check numbers and units against the originals. Compaction does not change saved project state.
 
 - Inspect settings with `/compaction config status` and readiness with `/compaction preflight`.
 - Switch to manual mode with `/compaction config mode manual`, compact with `/compact` and restore automation with `/compaction config mode auto`.
