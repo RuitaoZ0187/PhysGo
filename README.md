@@ -156,8 +156,10 @@ PhysGo 在本仓库编译随附的 Pi 派生内核，无需安装 Pi 或连接�
 
 需要留存对话时，可用 `/export session.html` 或 `/export session.jsonl` 写入允许的本地目录。导出文件可能包含研究内容，分享前请自行检查。MCP 登录使用所选服务器的动态注册或显式配置的客户端，依赖上游专属客户端元数据的服务需另行配置。
 
-## 组件与许可
+## 组件、致谢与许可
 
 `packages/cli` 组装宿主和交互界面。`contracts` 定义接口，`runtime` 调度运行，`features` 提供科研、权限、代理等能力，`ui` 负责终端组件。仓库包含构建所需的 Pi 内核源码与固定模型目录。运行包另附 `manifest.json` 和 `sbom.json`。
+
+PhysGo 的科研工作流受到 [Get Physics Done（GPD）](https://github.com/psi-oss/get-physics-done) 启发。感谢 GPD 团队在研究规划与结果核验方面的探索，让我们开始思考如何把物理问题、研究过程和原始证据联系起来。
 
 基于 [Pi](https://github.com/earendil-works/pi) 构建。上游许可和各组件归属见 [LICENSE](LICENSE)、[licenses](licenses/) 和 [Workflow 引擎说明](packages/features/workflow/owner/SOURCE.md)。

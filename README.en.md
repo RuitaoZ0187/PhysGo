@@ -156,8 +156,10 @@ PhysGo builds its Pi-derived kernel from this repository. No Pi installation or 
 
 Use `/export session.html` or `/export session.jsonl` for a local copy in an authorized directory. Review exported research material before sharing it. MCP sign-in uses dynamic registration with your server or a configured client. Servers relying on upstream client metadata may need separate configuration.
 
-## Components and licenses
+## Components, acknowledgments and licenses
 
 `packages/cli` assembles the host and terminal. `contracts` defines interfaces, `runtime` coordinates execution, `features` implements research, permissions and agents, and `ui` provides terminal components. The source includes the required Pi kernel packages and a pinned model catalog. The distribution includes `manifest.json` and `sbom.json`.
+
+The PhysGo research workflow was inspired by [Get Physics Done (GPD)](https://github.com/psi-oss/get-physics-done). Its approach to planning and verification helped shape how PhysGo connects a research question to the evidence behind a result.
 
 Built on [Pi](https://github.com/earendil-works/pi). See [LICENSE](LICENSE), [licenses](licenses/) and [the Workflow engine notes](packages/features/workflow/owner/SOURCE.md) for component licenses and attribution.
