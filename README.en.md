@@ -24,7 +24,9 @@ mkdir -p ~/physgo-work
 physgo --cwd ~/physgo-work
 ```
 
-You can also run `physgo` in an existing working directory without setting up a project. Your home directory (`~`) and the filesystem root (`/`) cannot serve as workspaces.
+Run `physgo` directly in any ordinary directory, empty or otherwise. No Git repository or PhysGo project is required. If your terminal opens in your home directory (`~`), use `--cwd` as shown above.
+
+Workspaces cannot be your home directory (`~`), the filesystem root (`/`), or a path that overlaps a protected directory such as `~/.ssh`, `~/.config`, or the PhysGo data or installation directories.
 
 On first launch, use `/login` to connect a model provider and `/model` to choose a model. For an OpenAI Chat Completions-compatible endpoint, use [`/login custom`](REFERENCE.en.md#models-and-proxies). If PhysGo won’t start, run `physgo doctor` in your shell.
 

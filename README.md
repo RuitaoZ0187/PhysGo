@@ -24,7 +24,9 @@ mkdir -p ~/physgo-work
 physgo --cwd ~/physgo-work
 ```
 
-也可以在已有工作目录中直接运行 `physgo`，无需初始化项目。主目录 `~` 和根目录 `/` 不能用作工作区。
+在普通目录里直接运行 `physgo` 即可。目录可以是空的，也可以已有文件，无需创建 Git 仓库或初始化 PhysGo 项目。若终端停在主目录 `~`，用上面的 `--cwd` 指定工作目录。
+
+主目录 `~`、根目录 `/`，以及与受保护目录（如 `~/.ssh`、`~/.config`、PhysGo 数据和安装目录）重叠的路径不能用作工作区。
 
 首次启动后，用 `/login` 配置模型服务，`/model` 选择模型。已有兼容 OpenAI Chat Completions 的服务，可以用 [`/login custom`](REFERENCE.md#模型和代理)。启动有问题时，在终端运行 `physgo doctor`。
 
