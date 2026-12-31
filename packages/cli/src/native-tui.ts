@@ -3023,7 +3023,7 @@ export async function createController<V extends InteractionView>(
 					const response = await owner.runtime.executeTool("bash", { command }, { signal: abort.signal });
 					if (stopped || owner !== runtimeHost) return;
 					const data = response.details as
-						| { output?: unknown; exitCode?: unknown; truncated?: unknown }
+						| { output?: unknown; exitCode?: unknown; truncated?: unknown; jobId?: unknown; status?: unknown }
 						| undefined;
 					if (response.isError || typeof data?.output !== "string") {
 						view.line(
@@ -3034,7 +3034,11 @@ export async function createController<V extends InteractionView>(
 						return;
 					}
 					const result = {
-						output: stripAnsi(data.output),
+						output: stripAnsi(
+							data.status === "running" && typeof data.jobId === "string"
+								? "Background " + data.jobId + " · running\n" + data.output
+								: data.output,
+						),
 						exitCode: typeof data.exitCode === "number" ? data.exitCode : undefined,
 						cancelled: abort.signal.aborted,
 						truncated: data.truncated === true,

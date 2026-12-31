@@ -1,12 +1,12 @@
 {
 	"name": "@physgo/workflow",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"private": true,
 	"type": "module",
 	"description": "Native research workflow",
 	"types": "./src/index.ts",
 	"dependencies": {
-		"@physgo/contracts": "0.1.0",
+		"@physgo/contracts": "0.1.1",
 		"typebox": "1.3.27"
 	},
 	"exports": {

@@ -1,6 +1,7 @@
 import { existsSync } from "node:fs";
 import { resolve } from "node:path";
 import { type AgentSession, buildInitialMessage, runPrintMode, runRpcMode } from "@earendil-works/pi-coding-agent";
+import type { BackgroundFeature } from "@physgo/background";
 import type { CommandNoticeLevel } from "@physgo/contracts";
 import { NOOP_NOTIFICATION_PORT, UNAVAILABLE_QUESTION_PORT } from "@physgo/contracts";
 import { type Runtime, redactRuntimeErrorText } from "@physgo/runtime";
@@ -73,6 +74,46 @@ export function serializePrintEvent(event: unknown): string {
 		if (key === "errorMessage" || (key === "error" && typeof value === "string"))
 			return redactRuntimeErrorText(value);
 		return value;
+	});
+}
+
+// One-shot print hosts otherwise dispose their attached children as soon as the last
+// model response finishes. Keep signal handling and JSON event delivery active while draining.
+export async function drainBashJobs(
+	host: RuntimeHost,
+	report: (event: {
+		type: "background_job";
+		jobId: string;
+		status: string;
+		exitCode: number | null;
+		stopReason?: string;
+	}) => void,
+) {
+	const feature = host.features.find((f): f is BackgroundFeature => f.id === "background" && "manager" in f);
+	if (!feature) return;
+	const manager = feature.manager;
+	const jobs = manager.jobsForSession(host.runtime.session.id).filter((j) => j.handedOff);
+	if (!jobs.length) return;
+	await new Promise<void>((resolve) => {
+		const check = () => {
+			for (const job of [...jobs]) {
+				if (job.status === "running" || job.status === "stopping") continue;
+				jobs.splice(jobs.indexOf(job), 1);
+				report({
+					type: "background_job",
+					jobId: job.id,
+					status: job.status,
+					exitCode: job.exitCode ?? null,
+					...(job.stopReason ? { stopReason: job.stopReason } : {}),
+				});
+			}
+			if (!jobs.length) {
+				unsubscribe();
+				resolve();
+			}
+		};
+		const unsubscribe = manager.subscribe(check);
+		check();
 	});
 }
 
@@ -233,17 +274,11 @@ export async function runStartup(
 		const { initialMessage } = buildInitialMessage({ parsed: { messages }, fileText, stdinContent });
 		if (mode) {
 			if (!kernel) throw new Error("Missing managed session");
-			return await runPrintMode(
-				{
-					managed: true,
-					session: kernel,
-					dispose: () => controller.stop(),
-					prompt: (text) => prompt(controller.runtime, text),
-					errorText: (err) => redactRuntimeErrorText(err),
-					serialize: serializePrintEvent,
-				},
-				{ initialMessage, messages, mode },
-			);
+			return await runManagedPrint(controller.runtimeHost, kernel, () => controller.stop(), {
+				initialMessage,
+				messages,
+				mode,
+			});
 		}
 		for (const text of [initialMessage, ...messages]) {
 			if (controller.isStopped()) break;
@@ -254,4 +289,44 @@ export async function runStartup(
 		await controller.stop();
 		throw error;
 	}
+}
+
+export async function runManagedPrint(
+	host: RuntimeHost,
+	kernel: AgentSession,
+	dispose: () => Promise<void>,
+	input: { initialMessage?: string; messages: string[]; mode: "text" | "json" },
+) {
+	const receipts: string[] = [];
+	let promptsLeft = input.messages.length + (input.initialMessage ? 1 : 0);
+	const code = await runPrintMode(
+		{
+			managed: true,
+			session: kernel,
+			dispose,
+			async prompt(text) {
+				await prompt(host.runtime, text);
+				if (--promptsLeft === 0)
+					await drainBashJobs(host, (event) => {
+						if (input.mode === "json") receipts.push(serializePrintEvent(event));
+						else
+							process.stderr.write(
+								"Background job " +
+									event.jobId +
+									" " +
+									event.status +
+									" (" +
+									(event.stopReason ?? "unknown") +
+									")\n",
+							);
+					});
+			},
+			errorText: (err) => redactRuntimeErrorText(err),
+			serialize: serializePrintEvent,
+		},
+		input,
+	);
+	// The kernel redirects ordinary stdout while it owns the JSON stream.
+	for (const receipt of receipts) process.stdout.write(receipt + "\n");
+	return code;
 }

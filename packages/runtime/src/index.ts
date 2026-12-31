@@ -1771,6 +1771,17 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 	const approvalTimeoutMs = options.approvalTimeoutMs ?? DEFAULT_APPROVAL_TIMEOUT_MS;
 	const commandTimeoutMs = options.commandTimeoutMs ?? DEFAULT_COMMAND_TIMEOUT_MS;
 	const nestedToolTimeoutMs = options.nestedToolTimeoutMs ?? DEFAULT_NESTED_TOOL_TIMEOUT_MS;
+	const explicitNestedBudget = options.nestedToolTimeoutMs;
+	function canManageBash(name: string, depth: number, background?: boolean, detached?: boolean): boolean {
+		return (
+			name === "bash" &&
+			depth === 0 &&
+			!background &&
+			!detached &&
+			session.getActiveToolNames().includes("background") &&
+			session.getActiveToolNames().includes("bash")
+		);
+	}
 	const maxNestedToolDepth = options.maxNestedToolDepth ?? DEFAULT_MAX_NESTED_TOOL_DEPTH;
 	const toolEntries = new Map<string, ManagedTool>();
 	runtimePromptState = {
@@ -1980,6 +1991,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 		detached = false,
 		onOutput?: (data: string) => void,
 		onPid?: (pid: number) => void,
+		budget?: { deadline?: number; signal?: AbortSignal } | false,
 	): Promise<ToolResult> {
 		const sessionId = sessionEntriesSource.sessionId;
 		const generation = sessionEntriesSource.generation;
@@ -2032,6 +2044,23 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 				!background && !detached && ["write", "edit", "workflow_apply"].includes(entry.registration.name)
 					? options.fileWrites?.capture(sessionId, toolCallId)
 					: undefined;
+			let bashHandoff = false;
+			if (budget !== false && canManageBash(entry.registration.name, depth, background, detached)) {
+				// A host may permit shell execution but forbid job management. Never infer that grant.
+				const command = (params as { command?: unknown } | undefined)?.command;
+				const decision = normalizePermissionDecision(
+					await permissionPort.decide({
+						toolCallId: toolCallId + "/handoff",
+						toolName: "background",
+						input: { action: "run", command },
+						sessionId,
+						cwd,
+					}),
+				);
+				bashHandoff = decision?.action === "allow";
+				if (signal?.aborted || disposed || kernelDisposed || sessionEntriesSource.generation !== generation)
+					throw new Error("Bash cancelled before startup");
+			}
 			const result = await entry.registration.execute(
 				{
 					...(onFileWrite ? { onFileWrite } : {}),
@@ -2039,6 +2068,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 					sessionId,
 					cwd,
 					sandbox: grant.sandbox,
+					...(bashHandoff && budget !== false ? { bashHandoff: budget ?? {} } : {}),
 					...(background ? { background: true } : {}),
 					...(detached ? { detached: true } : {}),
 					...(signal === undefined ? {} : { signal }),
@@ -2089,7 +2119,12 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 			if (disposed || kernelDisposed) {
 				return nestedErrorResult("[nestedTool:DISPOSED] Runtime is disposed; nested call denied.", "DISPOSED");
 			}
-			const timeoutMs = options?.timeoutMs ?? nestedToolTimeoutMs;
+			const handoff =
+				!options?.requireCompletion && canManageBash(name, depth, options?.background, options?.detached);
+			// The host's default nested helper timeout must not preempt a direct two-minute wait.
+			const timeoutMs = options?.timeoutMs ?? explicitNestedBudget ?? (handoff ? 180_000 : nestedToolTimeoutMs);
+			const deadline =
+				handoff && (options?.timeoutMs ?? explicitNestedBudget) !== undefined ? Date.now() + timeoutMs : undefined;
 			if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
 				return nestedErrorResult("[nestedTool:INVALID_TIMEOUT] Invalid nested tool timeout.", "INVALID_TIMEOUT");
 			}
@@ -2192,6 +2227,12 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 							options?.detached === true,
 							options?.onOutput,
 							options?.onPid,
+							!handoff
+								? false
+								: {
+										...(deadline !== undefined ? { deadline } : {}),
+										...(parentSignal ? { signal: parentSignal } : {}),
+									},
 						);
 					} catch (error) {
 						return nestedErrorResult(`[nestedTool:ERROR] ${errorMessage(error)}`, "ERROR");

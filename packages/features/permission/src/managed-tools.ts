@@ -77,6 +77,12 @@ const PDFTOTEXT_PATH = "/usr/bin/pdftotext";
 export const MANAGED_BUILTIN_TOOL_NAMES = ["bash", "read", "write", "edit"] as const;
 
 export interface ManagedBuiltinToolsOptions {
+	readonly manageBash?: (
+		command: string,
+		context: ToolExecutionContext,
+		foreground: boolean,
+		run: (context: ToolExecutionContext, hardLimitMs: number) => Promise<ToolResult>,
+	) => Promise<ToolResult>;
 	/** Ordinary free workspace: workspace-write with external reads, approvals for external writes. */
 	readonly ordinaryWorkspace?: boolean;
 	/** Opt in to the pinned, network-isolated mount layout for ordinary product workspaces. */
@@ -133,7 +139,7 @@ function writeAudit(
 	decision: string,
 	extra: { code?: string; note?: string; commandDigest?: string; targets?: readonly PermissionTarget[] } = {},
 ): void {
-	if (!session) return;
+	if (!session || (context.bashHandoff && session.id !== context.sessionId)) return;
 	appendAudit(session, {
 		sessionId: context.sessionId,
 		toolCallId: context.toolCallId,
@@ -183,10 +189,12 @@ function validateBashInput(input: unknown): { command: string; timeoutMs: number
 	}
 	const record = input as Record<string, unknown>;
 	for (const key of Object.keys(record)) {
-		if (key !== "command" && key !== "timeout") {
+		if (key !== "command" && key !== "timeout" && key !== "foreground") {
 			throw new Error(`[builtin:bash] unknown field: ${key}`);
 		}
 	}
+	if (record.foreground !== undefined && typeof record.foreground !== "boolean")
+		throw new Error("[builtin:bash] foreground must be boolean");
 	if (typeof record.command !== "string") throw new Error("[builtin:bash] command must be a string");
 	let timeoutMs: number | undefined;
 	if (record.timeout !== undefined) {
@@ -976,7 +984,10 @@ function createBashTool(permission: PermissionService, options: BoundOptions): T
 		label: "Bash",
 		description:
 			"Execute a bash command in the workspace-write bubblewrap sandbox. No raw-shell fallback is available.",
-		promptSnippet: "Run sandboxed bash. Check retained logs if output is truncated.",
+		promptSnippet: options.manageBash
+			? "Sandboxed Bash defaults to managed background after 1s. Use the returned jobId, never resubmit. Check retained logs if output is truncated."
+			: "Run sandboxed bash. Check retained logs if output is truncated.",
+
 		promptGuidelines: [
 			"A completed call can have a nonzero exit. Check exitCode, timeouts and the full log. Exit code 0 only signals normal termination. Check logs for errors, convergence and numerical criteria, including background jobs.",
 			"Reuse scripts and parameters in workspace .tmp/ for reproducible trials. Do not auto-delete files there.",
@@ -986,7 +997,21 @@ function createBashTool(permission: PermissionService, options: BoundOptions): T
 			additionalProperties: false,
 			properties: {
 				command: { type: "string" },
-				timeout: { type: "number", description: "Optional timeout in seconds" },
+				timeout: {
+					type: "number",
+					description: options.manageBash
+						? "Optional HARD stop in seconds (max 600), including after handoff. Omit for long jobs."
+						: "Hard stop in seconds (default 120, max 600).",
+				},
+				...(options.manageBash
+					? {
+							foreground: {
+								type: "boolean",
+								description:
+									"Only for immediate results. Wait up to 120s then continue the same job in background. Default waits 1s.",
+							},
+						}
+					: {}),
 			},
 			required: ["command"],
 		},
@@ -1102,298 +1127,309 @@ function createBashTool(permission: PermissionService, options: BoundOptions): T
 					throw error;
 				}
 			}
-			let headOutput = "";
-			let tailOutput = "";
-			let totalOutputChars = 0;
-			let pendingRaw: Buffer[] = [];
-			let fullLogFd: number | undefined;
-			let fullLogPath: string | undefined;
-			let fullLogBytes = 0;
-			let fullLogLines = 0;
-			let fullLogLastByte: number | undefined;
-			let fullLogError: string | undefined;
-			let logAttempted = false;
-			const failureMarkers: string[] = [];
-			let failureCarry = "";
-			let diagnostic: { offset: number; snippet: string } | undefined;
-			const closeFullLog = (): void => {
-				if (fullLogFd !== undefined) {
+			if (options.manageBash && context.bashHandoff && !context.background) {
+				return options.manageBash(command, context, (input as { foreground?: boolean }).foreground === true, run);
+			}
+			return run(context);
+			async function run(context: ToolExecutionContext, hardLimitMs?: number): Promise<ToolResult> {
+				let headOutput = "";
+				let tailOutput = "";
+				let totalOutputChars = 0;
+				let pendingRaw: Buffer[] = [];
+				let fullLogFd: number | undefined;
+				let fullLogPath: string | undefined;
+				let fullLogBytes = 0;
+				let fullLogLines = 0;
+				let fullLogLastByte: number | undefined;
+				let fullLogError: string | undefined;
+				let logAttempted = false;
+				const failureMarkers: string[] = [];
+				let failureCarry = "";
+				let diagnostic: { offset: number; snippet: string } | undefined;
+				const closeFullLog = (): void => {
+					if (fullLogFd !== undefined) {
+						try {
+							closeSync(fullLogFd);
+						} catch {
+							// Best-effort close after a write failure.
+						}
+						fullLogFd = undefined;
+					}
+				};
+				const resolveLogTarget = (): { dir: string; file: string; base: string } => {
+					const base = canonicalize(root?.path ?? workspace);
+					let baseInfo: ReturnType<typeof lstatSync>;
 					try {
-						closeSync(fullLogFd);
+						baseInfo = lstatSync(base);
 					} catch {
-						// Best-effort close after a write failure.
+						throw new Error("bash log work root does not exist");
 					}
-					fullLogFd = undefined;
-				}
-			};
-			const resolveLogTarget = (): { dir: string; file: string; base: string } => {
-				const base = canonicalize(root?.path ?? workspace);
-				let baseInfo: ReturnType<typeof lstatSync>;
-				try {
-					baseInfo = lstatSync(base);
-				} catch {
-					throw new Error("bash log work root does not exist");
-				}
-				if (!baseInfo.isDirectory() || baseInfo.isSymbolicLink())
-					throw new Error("bash log work root is not a real directory");
-				const dir = join(base, ".tmp");
-				const existing = lstatSync(dir, { throwIfNoEntry: false });
-				if (existing) {
-					if (!existing.isDirectory() || existing.isSymbolicLink())
-						throw new Error("workspace .tmp is not a real directory (symlink refused)");
-				} else {
-					mkdirSync(dir, { mode: 0o700 });
-				}
-				const realDir = realpathSync(dir);
-				if (realDir !== dir) throw new Error("workspace .tmp resolves outside its expected path");
-				if (!isWithin(base, realDir) || realDir === base) throw new Error("bash log escapes the work root");
-				const file = join(realDir, `physgo-bash-${randomUUID()}.log`);
-				if (matchSecret(realDir, snapshot.secrets) || matchSecret(file, snapshot.secrets))
-					throw new Error("bash log path is a Secret path");
-				if (!isWithin(base, file)) throw new Error("bash log path escapes the work root");
-				return { dir: realDir, file, base };
-			};
-			const writeRawToLog = (buffer: Buffer): void => {
-				if (fullLogFd === undefined) return;
-				try {
-					let offset = 0;
-					while (offset < buffer.length) {
-						const written = writeSync(fullLogFd, buffer, offset, buffer.length - offset);
-						if (written <= 0) throw new Error("short write to full output log");
-						offset += written;
+					if (!baseInfo.isDirectory() || baseInfo.isSymbolicLink())
+						throw new Error("bash log work root is not a real directory");
+					const dir = join(base, ".tmp");
+					const existing = lstatSync(dir, { throwIfNoEntry: false });
+					if (existing) {
+						if (!existing.isDirectory() || existing.isSymbolicLink())
+							throw new Error("workspace .tmp is not a real directory (symlink refused)");
+					} else {
+						mkdirSync(dir, { mode: 0o700 });
 					}
-					for (let index = 0; index < buffer.length; index++) {
-						if (buffer[index] === 0x0a) fullLogLines++;
+					const realDir = realpathSync(dir);
+					if (realDir !== dir) throw new Error("workspace .tmp resolves outside its expected path");
+					if (!isWithin(base, realDir) || realDir === base) throw new Error("bash log escapes the work root");
+					const file = join(realDir, `physgo-bash-${randomUUID()}.log`);
+					if (matchSecret(realDir, snapshot.secrets) || matchSecret(file, snapshot.secrets))
+						throw new Error("bash log path is a Secret path");
+					if (!isWithin(base, file)) throw new Error("bash log path escapes the work root");
+					return { dir: realDir, file, base };
+				};
+				const writeRawToLog = (buffer: Buffer): void => {
+					if (fullLogFd === undefined) return;
+					try {
+						let offset = 0;
+						while (offset < buffer.length) {
+							const written = writeSync(fullLogFd, buffer, offset, buffer.length - offset);
+							if (written <= 0) throw new Error("short write to full output log");
+							offset += written;
+						}
+						for (let index = 0; index < buffer.length; index++) {
+							if (buffer[index] === 0x0a) fullLogLines++;
+						}
+						if (buffer.length > 0) fullLogLastByte = buffer[buffer.length - 1];
+						fullLogBytes += buffer.length;
+					} catch (error) {
+						fullLogError = `full output log write failed: ${error instanceof Error ? error.message : String(error)}`;
+						closeFullLog();
 					}
-					if (buffer.length > 0) fullLogLastByte = buffer[buffer.length - 1];
-					fullLogBytes += buffer.length;
-				} catch (error) {
-					fullLogError = `full output log write failed: ${error instanceof Error ? error.message : String(error)}`;
-					closeFullLog();
-				}
-			};
-			const openFullLog = (): void => {
-				if (logAttempted) return;
-				logAttempted = true;
-				let dirFd: number | undefined;
-				try {
-					const { dir, file } = resolveLogTarget();
-					dirFd = openSync(dir, fsConstants.O_RDONLY | fsConstants.O_DIRECTORY | fsConstants.O_NOFOLLOW);
-					const pinnedDir = `/proc/self/fd/${dirFd}`;
-					if (realpathSync(pinnedDir) !== dir) throw new Error("workspace .tmp moved during log open");
-					fullLogFd = openSync(
-						join(pinnedDir, file.slice(dir.length + 1)),
-						fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW,
-						0o600,
-					);
-					fullLogPath = file;
-					if (dirFd !== undefined) {
-						closeSync(dirFd);
+				};
+				const openFullLog = (): void => {
+					if (logAttempted) return;
+					logAttempted = true;
+					let dirFd: number | undefined;
+					try {
+						const { dir, file } = resolveLogTarget();
+						dirFd = openSync(dir, fsConstants.O_RDONLY | fsConstants.O_DIRECTORY | fsConstants.O_NOFOLLOW);
+						const pinnedDir = `/proc/self/fd/${dirFd}`;
+						if (realpathSync(pinnedDir) !== dir) throw new Error("workspace .tmp moved during log open");
+						fullLogFd = openSync(
+							join(pinnedDir, file.slice(dir.length + 1)),
+							fsConstants.O_WRONLY | fsConstants.O_CREAT | fsConstants.O_EXCL | fsConstants.O_NOFOLLOW,
+							0o600,
+						);
+						fullLogPath = file;
+						if (dirFd !== undefined) {
+							closeSync(dirFd);
+							dirFd = undefined;
+						}
+					} catch (error) {
+						if (dirFd !== undefined) closeSync(dirFd);
 						dirFd = undefined;
+						fullLogError = `full output log write failed: ${error instanceof Error ? error.message : String(error)}`;
+						pendingRaw = [];
+						return;
 					}
-				} catch (error) {
-					if (dirFd !== undefined) closeSync(dirFd);
-					dirFd = undefined;
-					fullLogError = `full output log write failed: ${error instanceof Error ? error.message : String(error)}`;
+					const pending = pendingRaw;
 					pendingRaw = [];
-					return;
-				}
-				const pending = pendingRaw;
-				pendingRaw = [];
-				for (const buffer of pending) writeRawToLog(buffer);
-			};
-			const scanFailureMarkers = (text: string): void => {
-				if (text.length === 0) return;
-				const combined = `${failureCarry}${text}`;
-				const marker = findScientificFailureMarker(combined);
-				if (marker && !failureMarkers.includes(marker)) failureMarkers.push(marker);
-				// Scan before clipping. Include the carry so split markers survive a pipe boundary.
-				if (!diagnostic) {
-					const match = /\b(?:error|fatal|exception|traceback|failed|panic)\b|未收敛|错误|失败/iu.exec(combined);
-					const index = match?.index ?? (marker ? combined.indexOf(marker) : -1);
-					if (index >= 0) {
-						const start = Math.max(combined.lastIndexOf("\n", index) + 1, index - 80);
-						diagnostic = {
-							offset: totalOutputChars - failureCarry.length + index,
-							snippet: combined.slice(start, index + 300).split(/\r?\n/u, 1)[0]!,
-						};
+					for (const buffer of pending) writeRawToLog(buffer);
+				};
+				const scanFailureMarkers = (text: string): void => {
+					if (text.length === 0) return;
+					const combined = `${failureCarry}${text}`;
+					const marker = findScientificFailureMarker(combined);
+					if (marker && !failureMarkers.includes(marker)) failureMarkers.push(marker);
+					// Scan before clipping. Include the carry so split markers survive a pipe boundary.
+					if (!diagnostic) {
+						const match = /\b(?:error|fatal|exception|traceback|failed|panic)\b|未收敛|错误|失败/iu.exec(
+							combined,
+						);
+						const index = match?.index ?? (marker ? combined.indexOf(marker) : -1);
+						if (index >= 0) {
+							const start = Math.max(combined.lastIndexOf("\n", index) + 1, index - 80);
+							diagnostic = {
+								offset: totalOutputChars - failureCarry.length + index,
+								snippet: combined.slice(start, index + 300).split(/\r?\n/u, 1)[0]!,
+							};
+						}
 					}
-				}
-				failureCarry = combined.slice(-64);
-			};
-			const onOutput = typeof context.onOutput === "function" ? context.onOutput : undefined;
-			const decoder = new StringDecoder("utf8");
-			const appendText = (decoded: string): void => {
-				if (decoded.length === 0) return;
-				if (!logAttempted && totalOutputChars + decoded.length > MAX_BASH_OUTPUT_CHARS) openFullLog();
-				let text = decoded;
-				totalOutputChars += text.length;
-				if (headOutput.length < MAX_BASH_HEAD_CHARS) {
-					const take = Math.min(MAX_BASH_HEAD_CHARS - headOutput.length, text.length);
-					headOutput += text.slice(0, take);
-					text = text.slice(take);
-				}
-				if (text.length > 0) {
-					tailOutput = `${tailOutput}${text}`.slice(-MAX_BASH_TAIL_CHARS);
-				}
-				if (onOutput) {
-					try {
-						onOutput(decoded);
-					} catch {
-						// Output callbacks must never affect execution or truncation.
+					failureCarry = combined.slice(-64);
+				};
+				const onOutput = typeof context.onOutput === "function" ? context.onOutput : undefined;
+				const decoder = new StringDecoder("utf8");
+				const appendText = (decoded: string): void => {
+					if (decoded.length === 0) return;
+					if (!logAttempted && totalOutputChars + decoded.length > MAX_BASH_OUTPUT_CHARS) openFullLog();
+					let text = decoded;
+					totalOutputChars += text.length;
+					if (headOutput.length < MAX_BASH_HEAD_CHARS) {
+						const take = Math.min(MAX_BASH_HEAD_CHARS - headOutput.length, text.length);
+						headOutput += text.slice(0, take);
+						text = text.slice(take);
 					}
-				}
-			};
-			const append = (chunk: Buffer): void => {
-				if (chunk.length === 0) return;
-				if (fullLogFd !== undefined) {
-					writeRawToLog(Buffer.from(chunk));
-				} else if (!logAttempted) {
-					pendingRaw.push(Buffer.from(chunk));
-				}
-				const decoded = decoder.write(chunk);
-				scanFailureMarkers(decoded);
-				appendText(decoded);
-			};
-			const flushDecoder = (): void => {
-				const remaining = decoder.end();
-				if (remaining.length === 0) return;
-				scanFailureMarkers(remaining);
-				appendText(remaining);
-			};
-			const outputSummary = () => {
-				const truncated = totalOutputChars > MAX_BASH_OUTPUT_CHARS;
-				const keptChars = headOutput.length + tailOutput.length;
-				const omittedChars = Math.max(0, totalOutputChars - keptChars);
-				const fullOutputLines =
-					fullLogLastByte !== undefined && fullLogLastByte !== 0x0a ? fullLogLines + 1 : fullLogLines;
-				const fullLogSaved = fullLogPath !== undefined && fullLogError === undefined;
-				const excerpt =
-					diagnostic &&
-					diagnostic.offset >= headOutput.length &&
-					diagnostic.offset < totalOutputChars - tailOutput.length
-						? "\n[first diagnostic at char " + (diagnostic.offset + 1) + "] " + diagnostic.snippet
-						: "";
-				const output = truncated
-					? `${headOutput}\n…[output truncated: omitted ${omittedChars} chars;${
-							fullLogSaved
-								? ` complete output saved to ${fullLogPath} (${fullLogBytes} bytes, ${fullOutputLines} lines)`
-								: fullLogError
-									? ` ${fullLogError}`
-									: " full output log was not saved"
-						}]${excerpt}\n${tailOutput}`
-					: `${headOutput}${tailOutput}`;
-				return { truncated, omittedChars, fullOutputLines, fullLogSaved, output };
-			};
-			try {
-				let result: { exitCode: number | null };
+					if (text.length > 0) {
+						tailOutput = `${tailOutput}${text}`.slice(-MAX_BASH_TAIL_CHARS);
+					}
+					if (onOutput) {
+						try {
+							onOutput(decoded);
+						} catch {
+							// Output callbacks must never affect execution or truncation.
+						}
+					}
+				};
+				const append = (chunk: Buffer): void => {
+					if (chunk.length === 0) return;
+					if (fullLogFd !== undefined) {
+						writeRawToLog(Buffer.from(chunk));
+					} else if (!logAttempted) {
+						pendingRaw.push(Buffer.from(chunk));
+					}
+					const decoded = decoder.write(chunk);
+					scanFailureMarkers(decoded);
+					appendText(decoded);
+				};
+				const flushDecoder = (): void => {
+					const remaining = decoder.end();
+					if (remaining.length === 0) return;
+					scanFailureMarkers(remaining);
+					appendText(remaining);
+				};
+				const outputSummary = () => {
+					const truncated = totalOutputChars > MAX_BASH_OUTPUT_CHARS;
+					const keptChars = headOutput.length + tailOutput.length;
+					const omittedChars = Math.max(0, totalOutputChars - keptChars);
+					const fullOutputLines =
+						fullLogLastByte !== undefined && fullLogLastByte !== 0x0a ? fullLogLines + 1 : fullLogLines;
+					const fullLogSaved = fullLogPath !== undefined && fullLogError === undefined;
+					const excerpt =
+						diagnostic &&
+						diagnostic.offset >= headOutput.length &&
+						diagnostic.offset < totalOutputChars - tailOutput.length
+							? "\n[first diagnostic at char " + (diagnostic.offset + 1) + "] " + diagnostic.snippet
+							: "";
+					const output = truncated
+						? `${headOutput}\n…[output truncated: omitted ${omittedChars} chars;${
+								fullLogSaved
+									? ` complete output saved to ${fullLogPath} (${fullLogBytes} bytes, ${fullOutputLines} lines)`
+									: fullLogError
+										? ` ${fullLogError}`
+										: " full output log was not saved"
+							}]${excerpt}\n${tailOutput}`
+						: `${headOutput}${tailOutput}`;
+					return { truncated, omittedChars, fullOutputLines, fullLogSaved, output };
+				};
 				try {
-					result = await runBashSandboxed(command, context.cwd, {
-						...runtimeOptions,
-						...(context.onPid === undefined ? {} : { onSpawn: context.onPid }),
-						// For jobs the outer runtime deadline owns cancellation and signals the sandbox.
-						...(timeoutMs !== undefined
-							? { timeoutMs }
-							: context.background && context.signal
-								? {}
-								: { timeoutSeconds: DEFAULT_BASH_TIMEOUT_SECONDS }),
-						onData: append,
+					let result: { exitCode: number | null };
+					try {
+						result = await runBashSandboxed(command, context.cwd, {
+							...runtimeOptions,
+							...(context.signal ? { signal: context.signal } : {}),
+							...(context.onPid === undefined ? {} : { onSpawn: context.onPid }),
+							// For jobs the outer runtime deadline owns cancellation and signals the sandbox.
+							...(hardLimitMs !== undefined
+								? { timeoutMs: Math.min(timeoutMs ?? hardLimitMs, hardLimitMs) }
+								: timeoutMs !== undefined
+									? { timeoutMs }
+									: context.background && context.signal
+										? {}
+										: { timeoutSeconds: DEFAULT_BASH_TIMEOUT_SECONDS }),
+							onData: append,
+						});
+					} finally {
+						flushDecoder();
+					}
+					writeAudit(options.session, context, "bash", "executed", "allow", {
+						commandDigest,
+						targets: context.approvedTargets,
+						...(result.exitCode === null || result.exitCode === 0 ? {} : { code: "NONZERO_EXIT" }),
 					});
-				} finally {
-					flushDecoder();
-				}
-				writeAudit(options.session, context, "bash", "executed", "allow", {
-					commandDigest,
-					targets: context.approvedTargets,
-					...(result.exitCode === null || result.exitCode === 0 ? {} : { code: "NONZERO_EXIT" }),
-				});
-				closeFullLog();
-				const { truncated, omittedChars, fullOutputLines, fullLogSaved, output } = outputSummary();
-				const scientificFailure = result.exitCode === 0 && failureMarkers.length > 0;
-				const warning = scientificFailure
-					? `\n[warning: exit=0 only means the process exited normally; output contains scientific failure marker${failureMarkers.length > 1 ? "s" : ""}: ${failureMarkers.join(", ")}. Verify convergence/errors before reporting success.]`
-					: "";
-				const body = `exit=${result.exitCode === null ? "?" : result.exitCode}\n${output}${warning}`;
-				return {
-					content: [{ type: "text", text: body }],
-					details: {
-						exitCode: result.exitCode,
-						truncated,
-						...(truncated ? { omittedChars } : {}),
-						output,
-						...(fullLogSaved
-							? {
-									fullOutputPath: fullLogPath,
-									fullOutputBytes: fullLogBytes,
-									fullOutputLines,
-								}
-							: {}),
-						...(fullLogError === undefined ? {} : { fullOutputError: fullLogError }),
-						...(scientificFailure
-							? {
-									scientificFailure: true,
-									scientificFailureMarkers: [...failureMarkers],
-									warning: `exit=0 but output contains scientific failure marker: ${failureMarkers.join(", ")}`,
-								}
-							: {}),
-					},
-				};
-			} catch (error) {
-				closeFullLog();
-				writeAudit(options.session, context, "bash", "execution-error", "failed", {
-					code: errorCode(error),
-					commandDigest,
-					targets: context.approvedTargets,
-				});
-				const message = error instanceof Error ? error.message : String(error);
-				const stopReason =
-					message === "aborted" || (error instanceof Error && error.name === "AbortError")
-						? "aborted"
-						: message.startsWith("timeout:")
-							? "timeout"
+					closeFullLog();
+					const { truncated, omittedChars, fullOutputLines, fullLogSaved, output } = outputSummary();
+					const scientificFailure = result.exitCode === 0 && failureMarkers.length > 0;
+					const warning = scientificFailure
+						? `\n[warning: exit=0 only means the process exited normally; output contains scientific failure marker${failureMarkers.length > 1 ? "s" : ""}: ${failureMarkers.join(", ")}. Verify convergence/errors before reporting success.]`
+						: "";
+					const body = `exit=${result.exitCode === null ? "?" : result.exitCode}\n${output}${warning}`;
+					return {
+						content: [{ type: "text", text: body }],
+						details: {
+							exitCode: result.exitCode,
+							truncated,
+							...(truncated ? { omittedChars } : {}),
+							output,
+							...(fullLogSaved
+								? {
+										fullOutputPath: fullLogPath,
+										fullOutputBytes: fullLogBytes,
+										fullOutputLines,
+									}
+								: {}),
+							...(fullLogError === undefined ? {} : { fullOutputError: fullLogError }),
+							...(scientificFailure
+								? {
+										scientificFailure: true,
+										scientificFailureMarkers: [...failureMarkers],
+										warning: `exit=0 but output contains scientific failure marker: ${failureMarkers.join(", ")}`,
+									}
+								: {}),
+						},
+					};
+				} catch (error) {
+					closeFullLog();
+					writeAudit(options.session, context, "bash", "execution-error", "failed", {
+						code: errorCode(error),
+						commandDigest,
+						targets: context.approvedTargets,
+					});
+					const message = error instanceof Error ? error.message : String(error);
+					const stopReason =
+						message === "aborted" || (error instanceof Error && error.name === "AbortError")
+							? "aborted"
+							: message.startsWith("timeout:")
+								? "timeout"
+								: undefined;
+					if (stopReason === undefined) throw error;
+					const timeoutLabel = stopReason === "timeout" ? message.slice("timeout:".length).trim() : "";
+					const timeoutSeconds =
+						stopReason === "timeout" && timeoutLabel.length > 0 && Number.isFinite(Number(timeoutLabel))
+							? Number(timeoutLabel)
 							: undefined;
-				if (stopReason === undefined) throw error;
-				const timeoutLabel = stopReason === "timeout" ? message.slice("timeout:".length).trim() : "";
-				const timeoutSeconds =
-					stopReason === "timeout" && timeoutLabel.length > 0 && Number.isFinite(Number(timeoutLabel))
-						? Number(timeoutLabel)
-						: undefined;
-				const { truncated, omittedChars, fullOutputLines, fullLogSaved, output } = outputSummary();
-				const stopDetail =
-					stopReason === "timeout" ? `timeout${timeoutLabel ? ` after ${timeoutLabel}s` : ""}` : "aborted";
-				const stopMarker = `…[bash stopped: ${stopDetail}; partial output preserved (head ${headOutput.length} chars, tail ${tailOutput.length} chars, omittedChars ${omittedChars})${
-					fullLogSaved
-						? `; full output ${fullLogPath} (${fullLogBytes} bytes, ${fullOutputLines} lines)`
-						: fullLogError
-							? `; ${fullLogError}`
-							: ""
-				}]`;
-				const body = `exit=?\n${output}${output.length > 0 && !output.endsWith("\n") ? "\n" : ""}${stopMarker}`;
-				return {
-					isError: true,
-					content: [{ type: "text", text: body }],
-					details: {
-						exitCode: null,
-						stopReason,
-						...(stopReason === "timeout" && timeoutSeconds !== undefined
-							? { timeoutSeconds, timeout: timeoutLabel }
-							: {}),
-						truncated,
-						omittedChars,
-						head: headOutput,
-						tail: tailOutput,
-						output,
-						...(fullLogSaved
-							? {
-									fullOutputPath: fullLogPath,
-									fullOutputBytes: fullLogBytes,
-									fullOutputLines,
-								}
-							: {}),
-						...(fullLogError === undefined ? {} : { fullOutputError: fullLogError }),
-						error: message,
-					},
-				};
+					const { truncated, omittedChars, fullOutputLines, fullLogSaved, output } = outputSummary();
+					const stopDetail =
+						stopReason === "timeout" ? `timeout${timeoutLabel ? ` after ${timeoutLabel}s` : ""}` : "aborted";
+					const stopMarker = `…[bash stopped: ${stopDetail}; partial output preserved (head ${headOutput.length} chars, tail ${tailOutput.length} chars, omittedChars ${omittedChars})${
+						fullLogSaved
+							? `; full output ${fullLogPath} (${fullLogBytes} bytes, ${fullOutputLines} lines)`
+							: fullLogError
+								? `; ${fullLogError}`
+								: ""
+					}]`;
+					const body = `exit=?\n${output}${output.length > 0 && !output.endsWith("\n") ? "\n" : ""}${stopMarker}`;
+					return {
+						isError: true,
+						content: [{ type: "text", text: body }],
+						details: {
+							exitCode: null,
+							stopReason,
+							...(stopReason === "timeout" && timeoutSeconds !== undefined
+								? { timeoutSeconds, timeout: timeoutLabel }
+								: {}),
+							truncated,
+							omittedChars,
+							head: headOutput,
+							tail: tailOutput,
+							output,
+							...(fullLogSaved
+								? {
+										fullOutputPath: fullLogPath,
+										fullOutputBytes: fullLogBytes,
+										fullOutputLines,
+									}
+								: {}),
+							...(fullLogError === undefined ? {} : { fullOutputError: fullLogError }),
+							error: message,
+						},
+					};
+				}
 			}
 		},
 	};
@@ -2542,6 +2578,7 @@ export function createManagedBuiltinToolsFeature(
 		readRoot = captureWorkflowWriteRoot(workspace, { workspace, homeDir, agentDir, secrets, wholeWorkspace: true });
 	}
 	const bound: BoundOptions = {
+		...(options.manageBash ? { manageBash: options.manageBash } : {}),
 		...(options.session === undefined ? {} : { session: options.session }),
 		...(root === undefined ? {} : { workflowWriteRoot: root }),
 		...(readRoot ? { readRoot } : {}),

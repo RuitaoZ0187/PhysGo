@@ -426,6 +426,7 @@ export async function createRuntimeHost(options: RuntimeHostOptions): Promise<Ru
 	else if (auto && options.workflowCommandsOnly && !options.subagentsFeatureOptions?.isChild)
 		features.push((await import("@physgo/workflow")).createUnboundWorkflowCommands());
 	let hostRuntimeForFeatures: Runtime | undefined;
+	let backgroundFeature: ReturnType<typeof createBackgroundFeature> | undefined;
 	if (options.includeTodo !== false) features.push(createTodoFeature());
 	if (options.includeAskUser !== false)
 		features.push(createAskUserFeature(options.askUserSource === undefined ? {} : { source: options.askUserSource }));
@@ -436,56 +437,56 @@ export async function createRuntimeHost(options: RuntimeHostOptions): Promise<Ru
 			(options.combined === true && !!work) ||
 			options.workflow === "local" ||
 			options.subagentsFeatureOptions?.isChild === true)
-	)
-		features.push(
-			createBackgroundFeature({
-				...(options.backgroundFeatureOptions ?? {}),
-				agentDir: options.backgroundFeatureOptions?.agentDir ?? agentDir,
-				...(options.backgroundFeatureOptions?.runDetached === undefined
-					? {
-							runDetached: async (command, runOptions) => {
-								if (!hostRuntimeForFeatures) {
-									throw new Error(
-										"BACKGROUND_DETACHED_UNAVAILABLE: host runtime is unavailable before initialization.",
-									);
-								}
-								const result = await hostRuntimeForFeatures.executeTool(
-									"bash",
-									{ command },
-									{ signal: runOptions.signal, detached: true, timeoutMs: 120_000 },
+	) {
+		backgroundFeature = createBackgroundFeature({
+			...(options.backgroundFeatureOptions ?? {}),
+			agentDir: options.backgroundFeatureOptions?.agentDir ?? agentDir,
+			...(options.backgroundFeatureOptions?.runDetached === undefined
+				? {
+						runDetached: async (command, runOptions) => {
+							if (!hostRuntimeForFeatures) {
+								throw new Error(
+									"BACKGROUND_DETACHED_UNAVAILABLE: host runtime is unavailable before initialization.",
 								);
-								const text = result.content
-									.map((block) => (block.type === "text" ? block.text : ""))
-									.filter(Boolean)
-									.join(" ")
-									.trim();
-								if (result.isError) {
-									throw new Error(text || "BACKGROUND_DETACHED_UNAVAILABLE: detached bash was denied.");
-								}
-								const info = (result.details as { detachedInfo?: Record<string, unknown> } | undefined)
-									?.detachedInfo;
-								if (!info || typeof info.pid !== "number" || !Number.isSafeInteger(info.pid) || info.pid <= 0) {
-									throw new Error("BACKGROUND_DETACHED_FAILED: detached bash returned no valid pid.");
-								}
-								const textField = (key: string) =>
-									typeof info[key] === "string" && (info[key] as string).length > 0
-										? (info[key] as string)
-										: undefined;
-								const startTime = textField("processStartTime") ?? textField("startTime");
-								const logPath = textField("logPath");
-								const resultPath = textField("resultPath");
-								return {
-									pid: info.pid,
-									...(startTime === undefined ? {} : { processStartTime: startTime }),
-									...(logPath === undefined ? {} : { logPath }),
-									...(resultPath === undefined ? {} : { resultPath }),
-									...(typeof info.startedAt === "number" ? { startedAt: info.startedAt } : {}),
-								};
-							},
-						}
-					: {}),
-			}),
-		);
+							}
+							const result = await hostRuntimeForFeatures.executeTool(
+								"bash",
+								{ command },
+								{ signal: runOptions.signal, detached: true, timeoutMs: 120_000 },
+							);
+							const text = result.content
+								.map((block) => (block.type === "text" ? block.text : ""))
+								.filter(Boolean)
+								.join(" ")
+								.trim();
+							if (result.isError) {
+								throw new Error(text || "BACKGROUND_DETACHED_UNAVAILABLE: detached bash was denied.");
+							}
+							const info = (result.details as { detachedInfo?: Record<string, unknown> } | undefined)
+								?.detachedInfo;
+							if (!info || typeof info.pid !== "number" || !Number.isSafeInteger(info.pid) || info.pid <= 0) {
+								throw new Error("BACKGROUND_DETACHED_FAILED: detached bash returned no valid pid.");
+							}
+							const textField = (key: string) =>
+								typeof info[key] === "string" && (info[key] as string).length > 0
+									? (info[key] as string)
+									: undefined;
+							const startTime = textField("processStartTime") ?? textField("startTime");
+							const logPath = textField("logPath");
+							const resultPath = textField("resultPath");
+							return {
+								pid: info.pid,
+								...(startTime === undefined ? {} : { processStartTime: startTime }),
+								...(logPath === undefined ? {} : { logPath }),
+								...(resultPath === undefined ? {} : { resultPath }),
+								...(typeof info.startedAt === "number" ? { startedAt: info.startedAt } : {}),
+							};
+						},
+					}
+				: {}),
+		});
+		features.push(backgroundFeature);
+	}
 	if (product && options.includeSessionHistorySearch !== false) {
 		const { createSessionHistorySearchFeature } = await import("./session-history-search.ts");
 		features.push(createSessionHistorySearchFeature({ cwd, agentDir }));
@@ -807,7 +808,7 @@ export async function createRuntimeHost(options: RuntimeHostOptions): Promise<Ru
 							}
 						: {}),
 					bashExecutor: async (name, args, callOptions) => {
-						const outcome = await runtime.executeTool(name, args, callOptions);
+						const outcome = await runtime.executeTool(name, args, { ...callOptions, requireCompletion: true });
 						return { isError: outcome.isError === true, result: { content: outcome.content } };
 					},
 				})
@@ -1142,6 +1143,9 @@ export async function createRuntimeHost(options: RuntimeHostOptions): Promise<Ru
 	if (options.includeBuiltins !== false) {
 		try {
 			const builtinFeature = createManagedBuiltinToolsFeature(permission, {
+				...(backgroundFeature && (session?.tools?.includes("background") ?? true)
+					? { manageBash: backgroundFeature.manageBash }
+					: {}),
 				readOnlyTools: readOnlyChild || options.workflow === "read",
 				session: runtime.session,
 				...(readOnlyChild

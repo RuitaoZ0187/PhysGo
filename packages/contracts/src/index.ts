@@ -304,6 +304,8 @@ export interface ToolResult {
 }
 
 export interface NestedToolExecuteOptions {
+	/** Internal converters consume final output synchronously and cannot accept a job receipt. */
+	readonly requireCompletion?: boolean;
 	/** Host-only job flag. Never inferred from model tool arguments. */
 	readonly background?: boolean;
 	/** Host-only request for a long calculation that survives the launching terminal. */
@@ -331,6 +333,8 @@ export type FileWriteObserver = (
 ) => void;
 
 export interface ToolExecutionContext {
+	/** Direct calls only. The host can transfer ownership to an active job manager after authorization. */
+	readonly bashHandoff?: { readonly deadline?: number; readonly signal?: AbortSignal };
 	readonly onFileWrite?: FileWriteObserver;
 	/** Host-only job flag. Never inferred from model tool arguments. */
 	readonly background?: boolean;

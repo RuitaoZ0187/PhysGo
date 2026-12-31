@@ -39,6 +39,8 @@ export interface BackgroundOwnerInfo {
 }
 
 export interface BackgroundStartMeta extends BackgroundOwnerInfo {
+	/** Elapsed sandbox time for a live, already running attached child. */
+	handoffElapsedMs?: number;
 	detached?: boolean;
 	pid?: number;
 	processStartTime?: string;
@@ -136,6 +138,8 @@ export type BackgroundStopReason =
 	| (string & {});
 
 export interface BackgroundJob {
+	/** Process-local ownership. A one-shot CLI must drain jobs adopted from direct Bash before disposal. */
+	handedOff?: true;
 	remoteJobId?: string;
 	id: string;
 	name?: string;
@@ -597,7 +601,8 @@ export class BackgroundManager {
 		if (this.isReadOnly()) throw new Error("background manager is read-only");
 		const id = this.claimJobId();
 		const controller = new AbortController();
-		const startedAt = this.now();
+		const now = this.now();
+		const startedAt = now - (meta?.handoffElapsedMs ?? 0);
 		const owner = this.resolveOwnerInfo(meta);
 		const job: BackgroundJob = {
 			id,
@@ -606,7 +611,8 @@ export class BackgroundManager {
 			status: "running",
 			startedAt,
 			output: "",
-			lastOutputAt: startedAt,
+			lastOutputAt: now,
+			...(meta?.handoffElapsedMs !== undefined ? { handedOff: true as const } : {}),
 			reminders: 0,
 			...(owner.ownerSessionId !== undefined ? { ownerSessionId: owner.ownerSessionId } : {}),
 			...(owner.branchLeafId !== undefined ? { branchLeafId: owner.branchLeafId } : {}),
@@ -701,7 +707,8 @@ export class BackgroundManager {
 						job.lastOutputAt = now;
 						let append: string | undefined;
 						if (raw.length === 0) append = outcome.text;
-						else if (this.streamOverflow.has(id)) append = this.outcomeMetadataSuffix(outcome.text);
+						else if (this.streamOverflow.has(id) || (job.handedOff && outcome.fullOutputPath))
+							append = this.outcomeMetadataSuffix(outcome.text);
 						else if (outcome.text === raw) append = undefined;
 						else if (raw.endsWith(outcome.text)) append = undefined;
 						else if (outcome.text.startsWith(raw)) append = outcome.text.slice(raw.length);

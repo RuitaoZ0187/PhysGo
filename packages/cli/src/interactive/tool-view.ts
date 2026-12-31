@@ -572,6 +572,8 @@ export function summarizeResult(toolName: string, result: ToolResult, args: Args
 			return summarizeCodemode(result);
 		case "bash":
 		case "powershell":
+			if (details(result).status === "running" && typeof details(result).jobId === "string")
+				return "Background · " + details(result).jobId;
 			return (
 				`Done · ${shellLines(text, result)}` +
 				(typeof details(result).fullOutputPath === "string" ? ` · log ${details(result).fullOutputPath}` : "") +

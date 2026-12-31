@@ -4,7 +4,7 @@ import { tmpdir } from "node:os";
 import { join } from "node:path";
 import test, { type TestContext } from "node:test";
 import { stripVTControlCharacters } from "node:util";
-import { fauxAssistantMessage, fauxProvider, InMemoryModelsStore } from "@earendil-works/pi-ai";
+import { fauxAssistantMessage, fauxProvider, fauxToolCall, InMemoryModelsStore } from "@earendil-works/pi-ai";
 import { type AgentSession, ModelRuntime, SessionManager } from "@earendil-works/pi-coding-agent";
 import { TuiAltScreen } from "@earendil-works/pi-tui";
 import { reconstructAskUserRecords } from "@physgo/ask-user";
@@ -1906,4 +1906,247 @@ test("A12: active worker, bound approval and a late result survive A to B and ba
 	await controller.submit("/new");
 	await controller.stop();
 	assert.ok(stops.includes(first.alias));
+});
+
+test("Bash hands off one live process, preserving PID, output and a single receipt", async (t) => {
+	const fx = makeFixture(t);
+	const receipts: Record<string, unknown>[] = [];
+	const host = await createRuntimeHost({
+		...fx.hostOptions,
+		productTools: true,
+		includeSubagents: false,
+		includeWebResearch: false,
+		backgroundFeatureOptions: { sendMessage: (_text, details) => receipts.push(details) },
+	});
+	t.after(() => host.dispose());
+	const run = host.runtime.executeTool;
+	const manager = backgroundManagerOf(host);
+	const quick = await run("bash", { command: "echo quick" });
+	assert.equal((quick.details as { exitCode: number }).exitCode, 0, JSON.stringify(quick));
+	assert.equal(manager.list().length, 0);
+	const long = process.env.PHYSGO_TEST_HANDOFF_124 === "1";
+	const pids: number[] = [];
+	const start = Date.now();
+	const task = await run(
+		"bash",
+		{
+			command: "echo $$ >> launches; echo before-$$; sleep " + (long ? 124 : 3) + "; echo after-$$",
+			...(long ? { foreground: true } : {}),
+		},
+		{ onPid: (pid) => pids.push(pid) },
+	);
+	const elapsed = Date.now() - start;
+	const info = JSON.parse(JSON.stringify(task.details));
+	assert.equal(info.status, "running", JSON.stringify(task));
+	assert.equal(info.detached, false);
+	assert.ok(elapsed >= (long ? 119900 : 900) && elapsed < (long ? 124000 : 3000), String(elapsed));
+	assert.deepEqual(pids, [info.pid]);
+	assert.match(info.output, /before-/);
+	const status = await run("background", { action: "status", id: info.jobId });
+	assert.match(JSON.stringify(status), /before-/);
+	assert.equal(manager.get(info.jobId)?.pid, pids[0]);
+	assert.equal(manager.get(info.jobId)?.ownerSessionId, host.runtime.session.id);
+	assert.equal(manager.get(info.jobId)?.status, "running");
+	const other = await run("bash", { command: "echo meanwhile" });
+	assert.match(JSON.stringify(other), /meanwhile/);
+	await waitFor("receipt", () => receipts.length > 0, 8000);
+	const pid = readFileSync(join(fx.cwd, "launches"), "utf8").trim();
+	assert.match(pid, /^\d+$/);
+	const job = manager.get(info.jobId);
+	assert.equal(job?.status, "exited");
+	assert.ok(job.endedAt! - job.startedAt >= (long ? 123900 : 2900));
+	assert.equal(job?.exitCode, 0);
+	assert.equal(readFileSync(job!.logPath!, "utf8"), "before-" + pid + "\nafter-" + pid + "\n");
+	assert.deepEqual(
+		receipts.map((r) => r.jobId),
+		[info.jobId],
+	);
+	t.diagnostic(JSON.stringify({ elapsed, pids, launches: 1, exit: job.exitCode, receipts: receipts.length }));
+});
+
+test("Bash handoff preserves hard deadlines, cancellation, explicit foreground and one-shot JSON receipts", async (t) => {
+	const { drainBashJobs, serializePrintEvent } = await import("../src/startup.ts");
+	const fx = makeFixture(t);
+	const host = await createRuntimeHost({
+		...fx.hostOptions,
+		productTools: true,
+		includeSubagents: false,
+		includeWebResearch: false,
+	});
+	t.after(() => host.dispose());
+	const run = host.runtime.executeTool;
+	const manager = backgroundManagerOf(host);
+	const fg = await run("bash", { command: "sleep 1.1; echo finite", foreground: true });
+	assert.equal((fg.details as { output: string }).output, "finite\n");
+	const timed = await run("bash", { command: "echo bounded; sleep 6", timeout: 0.15 });
+	assert.equal((timed.details as { stopReason: string }).stopReason, "timeout");
+	assert.equal(manager.list().length, 0);
+	const jobs = await Promise.all([
+		run("bash", { command: "echo A; sleep 6", timeout: 1.65 }),
+		run("bash", { command: "echo B; sleep 6" }, { timeoutMs: 1800 }),
+		run("bash", { command: "echo C; sleep 6" }),
+	]);
+	const ids = jobs.map((j) => (j.details as { jobId: string }).jobId);
+	assert.equal(new Set(ids).size, 3, JSON.stringify(jobs));
+	const kill = await run("background", { action: "kill", id: ids[2] });
+	assert.notEqual(kill.isError, true, JSON.stringify(kill));
+	const lines: string[] = [];
+	await drainBashJobs(host, (event) => lines.push(serializePrintEvent(event)));
+	assert.deepEqual(lines.map((line) => JSON.parse(line).jobId).sort(), ids.slice().sort());
+	assert.deepEqual(
+		ids.map((id) => manager.get(id)?.stopReason),
+		["timeout", "timeout", "user-stop"],
+	);
+	assert.equal(manager.runningJobs().length, 0);
+});
+
+test("Bash stays synchronous when background is excluded", async (t) => {
+	const fx = makeFixture(t);
+	const host = await createRuntimeHost({
+		...fx.hostOptions,
+		productTools: true,
+		includeSubagents: false,
+		includeWebResearch: false,
+		toolFilter: { excludeTools: ["background"] },
+	});
+	t.after(() => host.dispose());
+	assert.ok(!host.runtime.activeToolNames.includes("background"));
+	const result = await host.runtime.executeTool("bash", { command: "sleep 1.15; echo synchronous" });
+	assert.equal((result.details as { output: string }).output, "synchronous\n");
+	assert.equal(backgroundManagerOf(host).list().length, 0);
+});
+
+test("TUI shows a promoted Bash task and one completion", async (t) => {
+	const fx = makeFixture(t);
+	const { controller, terminal } = await createProductController(fx, t, {
+		hostOverrides: { probeSandbox: undefined },
+	});
+	const task = await controller.runtime.executeTool("bash", { command: "echo start; sleep 2; echo end" });
+	const jobId = (task.details as { jobId: string }).jobId;
+	assert.equal(jobId, "job1", JSON.stringify(task));
+	const frame = async () => {
+		await delay(110);
+		return (await terminal.flushAndGetViewport()).join("\n");
+	};
+	assert.match(await frame(), /running job1/);
+	await waitFor("TUI receipt", async () => (await frame()).includes("Background job job1 exited"));
+	const screen = await frame();
+	assert.doesNotMatch(screen, /running job1/);
+	assert.equal(screen.match(/Background job job1 exited/g)?.length, 1);
+});
+
+test("JSON print drains a model-issued Bash handoff before disposal without waking the model", async (t) => {
+	const { runManagedPrint } = await import("../src/startup.ts");
+	const fx = makeFixture(t);
+	const { modelRuntime, model } = await createFauxModel(fx, [
+		fauxAssistantMessage(
+			[fauxToolCall("bash", { command: "echo phase1; sleep 2; echo phase2 > done" }, { id: "bash-print" })],
+			{ stopReason: "toolUse" },
+		),
+		fauxAssistantMessage("working in background"),
+	]);
+	let kernel!: AgentSession;
+	const host = await createRuntimeHost({
+		...fx.hostOptions,
+		productTools: true,
+		includeSubagents: false,
+		includeWebResearch: false,
+		session: { modelRuntime, model, thinkingLevel: "off", tools: ["bash", "background"] },
+		onSessionReady: (s) => {
+			kernel = s;
+		},
+	});
+	t.after(() => host.dispose());
+	const output: string[] = [];
+	const stdout = t.mock.method(process.stdout, "write", (chunk: string, cb?: () => void) => {
+		output.push(String(chunk));
+		cb?.();
+		return true;
+	});
+	let code: number;
+	try {
+		code = await runManagedPrint(host, kernel, () => host.dispose(), {
+			mode: "json",
+			messages: [],
+			initialMessage: "run experiment",
+		});
+	} finally {
+		stdout.mock.restore();
+	}
+	assert.equal(code, 0);
+	const events = output
+		.join("")
+		.trim()
+		.split("\n")
+		.map((line) => JSON.parse(line));
+	const tool = events.find((e) => e.type === "tool_execution_end" && e.toolName === "bash");
+	assert.equal(tool?.result?.details?.status, "running", JSON.stringify(tool ?? events.map((e) => e.type)));
+	assert.equal(events.filter((e) => e.type === "background_job").length, 1);
+	assert.equal(events.at(-1).jobId, tool.result.details.jobId);
+	assert.equal(events.at(-1).exitCode, 0);
+	assert.equal(readFileSync(join(fx.cwd, "done"), "utf8"), "phase2\n");
+});
+
+test("Direct Bash respects a separate background denial and internal synchronous consumers", async (t) => {
+	const fx = makeFixture(t);
+	const seen: string[] = [];
+	const host = await createRuntimeHost({
+		...fx.hostOptions,
+		productTools: true,
+		includeSubagents: false,
+		includeWebResearch: false,
+		permissionPort: {
+			decide(request) {
+				seen.push(request.toolName);
+				return request.toolName === "background"
+					? { action: "deny", reason: "disabled for fixture" }
+					: { action: "allow", reason: "fixture sandbox" };
+			},
+		},
+	});
+	t.after(() => host.dispose());
+	assert.ok(host.runtime.activeToolNames.includes("background"));
+	for (const requireCompletion of [false, true]) {
+		const result = await host.runtime.executeTool(
+			"bash",
+			{ command: "sleep 1.1; echo synchronous" },
+			{ requireCompletion },
+		);
+		assert.equal((result.details as { output: string }).output, "synchronous\n", JSON.stringify(result));
+	}
+	assert.deepEqual(seen, ["bash", "background", "bash"]);
+	assert.equal(backgroundManagerOf(host).list().length, 0);
+});
+
+test("Direct Bash retains large logs once, isolates ownership and honours host cancellation after handoff", async (t) => {
+	const fx = makeFixture(t);
+	const host = await createRuntimeHost({
+		...fx.hostOptions,
+		productTools: true,
+		includeSubagents: false,
+		includeWebResearch: false,
+	});
+	t.after(() => host.dispose());
+	const manager = backgroundManagerOf(host);
+	const abort = new AbortController();
+	const [big, stopped] = await Promise.all([
+		host.runtime.executeTool("bash", { command: "printf 'head\\n'; printf '%020000d' 0; sleep 1.7; echo tail" }),
+		host.runtime.executeTool(
+			"bash",
+			{ command: "echo started; sleep 10; touch unexpected" },
+			{ signal: abort.signal },
+		),
+	]);
+	const id = (big.details as { jobId: string }).jobId;
+	const cancelId = (stopped.details as { jobId: string }).jobId;
+	assert.match(manager.kill(id, "other-session"), /No background job/);
+	assert.equal(manager.get(id)?.status, "running");
+	abort.abort();
+	await waitFor("abort", () => manager.get(cancelId)?.stopReason === "aborted");
+	await waitFor("log", () => manager.get(id)?.status === "exited");
+	const job = manager.get(id)!;
+	const log = readFileSync(job.logPath!, "utf8");
+	assert.equal(log, "head\n" + "0".repeat(20000) + "tail\n");
+	assert.equal(readFileSync(job.fullOutputPath!, "utf8"), log);
+	assert.equal(existsSync(join(fx.cwd, "unexpected")), false);
 });

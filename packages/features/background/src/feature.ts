@@ -1,7 +1,15 @@
 // Headless background feature: registers the background tool and routes job
 // commands through the runtime's unified gated nested bash executor.
 
-import type { Feature, FeatureContext, NestedToolExecutor, SessionPort, ToolResult } from "@physgo/contracts";
+import type {
+	Feature,
+	FeatureContext,
+	NestedToolExecutor,
+	SessionPort,
+	ToolExecutionContext,
+	ToolResult,
+} from "@physgo/contracts";
+import { runManagedBash } from "./handoff.ts";
 import {
 	BackgroundManager,
 	type BackgroundManagerOptions,
@@ -39,6 +47,12 @@ export interface BackgroundFeatureOptions {
 }
 
 export interface BackgroundFeature extends Feature {
+	manageBash(
+		command: string,
+		context: ToolExecutionContext,
+		foreground: boolean,
+		run: (context: ToolExecutionContext, hardLimitMs: number) => Promise<ToolResult>,
+	): Promise<ToolResult>;
 	readonly manager: BackgroundManager;
 	/** Deliver queued completion notifications when the owning session becomes active again. */
 	flushQueuedNotifications?(ownerSessionId?: string): number;
@@ -47,6 +61,51 @@ export interface BackgroundFeature extends Feature {
 
 function textOf(result: ToolResult): string {
 	return result.content.map((block) => block.text).join("\n");
+}
+
+function bashOutcome(result: ToolResult) {
+	const details = result.details as
+		| {
+				exitCode?: unknown;
+				code?: unknown;
+				timedOut?: unknown;
+				stopReason?: unknown;
+				fullOutputPath?: unknown;
+		  }
+		| undefined;
+	const exitCode =
+		typeof details?.exitCode === "number" || details?.exitCode === null ? (details.exitCode as number | null) : null;
+	// Managed bash prefixes its text result with an `exit=N` envelope;
+	// the background job already stores exitCode separately. Keep the
+	// real command output only so logs and status do not duplicate or
+	// include the synthetic envelope.
+	const text = textOf(result).replace(/^exit=(?:\?|-?\d+)\n/, "");
+	const isError = result.isError === true;
+	let stopReason: string | undefined;
+	if (isError) {
+		const candidate =
+			typeof details?.stopReason === "string" && details.stopReason.trim()
+				? details.stopReason.trim()
+				: details?.code === "TIMEOUT" ||
+						details?.timedOut === true ||
+						/timeout:\d+|\[nestedTool:TIMEOUT\]|timed out/i.test(text)
+					? "timeout"
+					: undefined;
+		if (candidate !== undefined) stopReason = candidate;
+	} else if (typeof details?.stopReason === "string" && details.stopReason.trim()) {
+		stopReason = details.stopReason.trim();
+	}
+	const fullOutputPath =
+		typeof details?.fullOutputPath === "string" && details.fullOutputPath.length > 0
+			? details.fullOutputPath
+			: undefined;
+	return {
+		text,
+		isError,
+		exitCode,
+		...(stopReason === undefined ? {} : { stopReason }),
+		...(fullOutputPath === undefined ? {} : { fullOutputPath }),
+	};
 }
 
 function baseOwnerOf(
@@ -175,6 +234,22 @@ export function createBackgroundFeature(options: BackgroundFeatureOptions = {}):
 
 	return {
 		id: BACKGROUND_FEATURE_ID,
+		manageBash(command, context, foreground, run) {
+			return runManagedBash(
+				manager,
+				{
+					ownerSessionId: context.sessionId,
+					cwd: context.cwd,
+					branchLeafId: branchLeafOf(registeredSession) ?? null,
+				},
+				command,
+				context,
+				foreground,
+				jobTimeoutMs,
+				run,
+				bashOutcome,
+			);
+		},
 		manager,
 		flushQueuedNotifications(ownerSessionId?: string): number {
 			return manager.flushQueuedNotifications(ownerSessionId);
@@ -244,50 +319,7 @@ export function createBackgroundFeature(options: BackgroundFeatureOptions = {}):
 								},
 							},
 						);
-						const details = result.details as
-							| {
-									exitCode?: unknown;
-									code?: unknown;
-									timedOut?: unknown;
-									stopReason?: unknown;
-									fullOutputPath?: unknown;
-							  }
-							| undefined;
-						const exitCode =
-							typeof details?.exitCode === "number" || details?.exitCode === null
-								? (details.exitCode as number | null)
-								: null;
-						// Managed bash prefixes its text result with an `exit=N` envelope;
-						// the background job already stores exitCode separately. Keep the
-						// real command output only so logs and status do not duplicate or
-						// include the synthetic envelope.
-						const text = textOf(result).replace(/^exit=(?:\?|-?\d+)\n/, "");
-						const isError = result.isError === true;
-						let stopReason: string | undefined;
-						if (isError) {
-							const candidate =
-								typeof details?.stopReason === "string" && details.stopReason.trim()
-									? details.stopReason.trim()
-									: details?.code === "TIMEOUT" ||
-											details?.timedOut === true ||
-											/timeout:\d+|\[nestedTool:TIMEOUT\]|timed out/i.test(text)
-										? "timeout"
-										: undefined;
-							if (candidate !== undefined) stopReason = candidate;
-						} else if (typeof details?.stopReason === "string" && details.stopReason.trim()) {
-							stopReason = details.stopReason.trim();
-						}
-						const fullOutputPath =
-							typeof details?.fullOutputPath === "string" && details.fullOutputPath.length > 0
-								? details.fullOutputPath
-								: undefined;
-						return {
-							text,
-							isError,
-							exitCode,
-							...(stopReason === undefined ? {} : { stopReason }),
-							...(fullOutputPath === undefined ? {} : { fullOutputPath }),
-						};
+						return bashOutcome(result);
 					},
 				}),
 			);

@@ -1,6 +1,6 @@
 {
 	"name": "@physgo/subagents",
-	"version": "0.1.0",
+	"version": "0.1.1",
 	"private": true,
 	"type": "module",
 	"description": "PhysGo subagent role/config/context/dispatch/gate/catalog/acceptance contracts (host-neutral migration)",
@@ -13,7 +13,7 @@
 		}
 	},
 	"dependencies": {
-		"@physgo/contracts": "0.1.0",
+		"@physgo/contracts": "0.1.1",
 		"typebox": "1.3.27"
 	},
 	"scripts": {
