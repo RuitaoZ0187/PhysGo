@@ -1,6 +1,6 @@
 {
 	"name": "@physgo/context-view",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"private": true,
 	"type": "module",
 	"description": "Host-neutral context-view capture/measure/projection core (no UI or legacy Pi extension host imports)",

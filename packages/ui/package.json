@@ -1,6 +1,6 @@
 {
 	"name": "@physgo/ui",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"private": true,
 	"type": "module",
 	"description": "Shared PhysGo UI primitives: transcript/subagent rendering, dialog broker/controller/views and text helpers",
@@ -42,12 +42,12 @@
 		}
 	},
 	"dependencies": {
-		"@physgo/ask-user": "0.1.1",
-		"@physgo/background": "0.1.1",
-		"@physgo/context-view": "0.1.1",
-		"@physgo/contracts": "0.1.1",
-		"@physgo/subagents": "0.1.1",
-		"@physgo/todo": "0.1.1",
+		"@physgo/ask-user": "0.1.2",
+		"@physgo/background": "0.1.2",
+		"@physgo/context-view": "0.1.2",
+		"@physgo/contracts": "0.1.2",
+		"@physgo/subagents": "0.1.2",
+		"@physgo/todo": "0.1.2",
 		"@earendil-works/pi-ai": "1.10.0",
 		"@earendil-works/pi-coding-agent": "1.10.0",
 		"@earendil-works/pi-tui": "1.10.0",

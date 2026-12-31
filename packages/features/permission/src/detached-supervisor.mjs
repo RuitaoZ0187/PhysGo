@@ -45,6 +45,7 @@ let child = null;
 let childPid = null;
 let processStartTime = undefined;
 let inheritRootFd = false;
+let scienceFds=[];
 let handshakePending = false;
 let handshakeFlushed = false;
 
@@ -77,6 +78,7 @@ function closeInheritedRootFd() {
 	if (!inheritRootFd) return;
 	try {
 		closeSync(INHERITED_ROOT_FD);
+for(const fd of scienceFds)closeSync(fd);
 	} catch {
 		// ignore
 	}
@@ -366,6 +368,7 @@ function validateSpec(spec, specPath) {
 		startedAt: spec.startedAt,
 		argv: spec.argv,
 		inheritRootFd: spec.inheritRootFd === true,
+scienceCount:spec.scienceCount??0,
 	};
 }
 
@@ -437,6 +440,9 @@ function main() {
 
 	if (inheritRootFd) {
 		try {
+			if(!Number.isInteger(spec.scienceCount)||spec.scienceCount<0||spec.scienceCount>64)throw Error("invalid science fd count");
+			scienceFds=Array.from({length:spec.scienceCount},(_,i)=>INHERITED_ROOT_FD+1+i);
+			if(scienceFds.some(fd=>!fstatSync(fd).isDirectory()))throw Error("invalid dependency descriptor");
 			const info = fstatSync(INHERITED_ROOT_FD);
 			if (!info.isDirectory()) throw new Error("inherited root fd is not a directory");
 		} catch (error) {
@@ -452,7 +458,7 @@ function main() {
 		return;
 	}
 
-	const stdio = inheritRootFd ? ["ignore", "pipe", "pipe", INHERITED_ROOT_FD] : ["ignore", "pipe", "pipe"];
+	const stdio = inheritRootFd ? ["ignore", "pipe", "pipe", INHERITED_ROOT_FD,...scienceFds] : ["ignore", "pipe", "pipe"];
 	try {
 		child = spawn(spec.argv[0], spec.argv.slice(1), {
 			shell: false,

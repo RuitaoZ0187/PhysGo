@@ -52,7 +52,7 @@ export const GOAL_TOOL_PARAMETERS: Readonly<Record<string, unknown>> = {
 
 export const GOAL_TOOL_DESCRIPTION =
 	"Manage the single persisted same-session goal. Actions: read, create, edit, pause, resume, complete, blocked. " +
-	"Create only for a long-running multi-step objective inferred from a direct human request. " +
+	"Reserve for directly authorized persistent goals. Never create for internal plans or a routine calculation. " +
 	"Read the exact goal_id and revision before mutations. create/edit/pause/resume require a direct human turn; " +
 	"complete/blocked are also allowed in the exact current goal round. The model cannot resume a paused goal; " +
 	"a human /goal resume does that. blocked requires a concrete blocked_reason and, in a goal round, at least " +

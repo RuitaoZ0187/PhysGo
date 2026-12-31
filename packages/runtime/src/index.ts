@@ -90,6 +90,7 @@ import {
 } from "@physgo/contracts";
 import metadata from "../package.json" with { type: "json" };
 import { projectSessionBranch, redactRuntimeErrorText, snapshotCustomEntryData } from "./branch-projection.ts";
+import { DELIVERY_ENTRY, Deliveries } from "./receipts.ts";
 
 export { projectForkMessages, redactRuntimeErrorText } from "./branch-projection.ts";
 
@@ -118,6 +119,7 @@ export interface ScheduledCompaction {
 	readonly triggerCode: string | null;
 }
 export interface RuntimeOptions {
+	evidenceReference?: (session: string, call: string) => string | undefined;
 	fileWrites?: { capture(sessionId: string, toolCallId: string): FileWriteObserver | undefined };
 	/** Trusted composition root only. Feature hooks retain the projected branch API. */
 	checkpoint?: (
@@ -290,6 +292,139 @@ export const UNAVAILABLE_APPROVAL_PORT: ToolApprovalPort = {
 	},
 };
 
+// Request projection only. Preserve raw history, signed thinking and one result
+// per call. Keep originals unless duplicated or verifiably recoverable.
+// Lossless adjacent-line runs only. Keep every distinct value, correction and unit.
+function foldLog(text: string) {
+	const lines = text.split("\n"),
+		out: string[] = [];
+	for (let i = 0; i < lines.length; ) {
+		let end = i + 1;
+		while (end < lines.length && lines[end] === lines[i]) end++;
+		const run = "[identical line x" + (end - i) + "] " + lines[i];
+		if (end > i + 1 && run.length < (end - i) * lines[i]!.length) out.push(run);
+		else for (let j = i; j < end; j++) out.push(lines[i]!);
+		i = end;
+	}
+	return out.join("\n");
+}
+function projectToolHistory<T extends { role: string }>(
+	messages: T[],
+	reference?: (call: string) => string | undefined,
+): T[] {
+	let saved = false,
+		old = false;
+	const reviewed = new Set<string>();
+	let batch: string[] = [];
+	const texts = new Map<string, string>();
+	const seen = new Map<string, string>();
+	const copy = messages.slice();
+	for (let index = copy.length - 1; index >= 0; index--) {
+		const message = copy[index]!;
+		if (message.role === "assistant") {
+			if (saved) old = true;
+			// A review applies only to earlier batches, never its parallel peers.
+			for (const path of batch) reviewed.add(path);
+			batch = [];
+		}
+		if (message.role !== "toolResult") continue;
+		const result = message as T & {
+			toolName: string;
+			isError?: boolean;
+			details?: { output?: unknown; path?: string; reviewedImages?: unknown };
+			toolCallId: string;
+			content: { type: string; text?: string; data?: string; mimeType?: string }[];
+		};
+		if (!Array.isArray(result.content)) continue;
+		// Preserve a parallel batch through its response. A successful artifact
+		// change provides a semantic boundary, with no global age/token cutoff.
+		if (!result.isError && ["write", "edit"].includes(result.toolName)) saved = true;
+		let source: string | undefined;
+		if (
+			reference &&
+			!result.isError &&
+			result.toolName === "read" &&
+			result.content.some((b) => b.type === "image")
+		) {
+			const { path, reviewedImages } = result.details ?? {};
+			if (old || (path && reviewed.has(path))) source = reference(result.toolCallId);
+			if (Array.isArray(reviewedImages))
+				for (const item of reviewedImages) if (typeof item === "string") batch.push(item);
+		}
+		let changed = false;
+		const content = result.content.map((block) => {
+			if (
+				block.type === "text" &&
+				block.text &&
+				["bash", "read", "background"].includes(result.toolName) &&
+				!result.isError
+			) {
+				if (source && block.text.startsWith("Image file ["))
+					return { ...block, text: block.text.split(" Attached as")[0] };
+				if (block.text.length >= 1024) {
+					const digest = createHash("sha256").update(block.text).digest("hex");
+					const later = texts.get(digest);
+					if (!later) texts.set(digest, result.toolCallId);
+					if (old && later && later !== result.toolCallId) {
+						changed = true;
+						return {
+							type: "text",
+							text: "[Identical text retained at tool call " + later + "; SHA256 " + digest + "]",
+						};
+					}
+					if (old) {
+						const text = foldLog(block.text);
+						if (text !== block.text) {
+							changed = true;
+							return { ...block, text };
+						}
+					}
+				}
+			}
+			if (block.type !== "image" || !block.data || !block.mimeType) return block;
+			const key = block.mimeType + ":" + createHash("sha256").update(block.data).digest("hex");
+			const later = seen.get(key);
+			if (source && !later) {
+				changed = true;
+				return {
+					type: "text",
+					text:
+						"[Prior image " +
+						result.toolCallId +
+						"; original retained in session. For pixel detail read " +
+						source +
+						"; " +
+						key +
+						"]",
+				};
+			}
+			seen.set(key, later ?? result.toolCallId);
+			if (!later || later === result.toolCallId) return block;
+			changed = true;
+			return {
+				type: "text",
+				text:
+					"[Identical image retained at tool call " +
+					later +
+					". Original available at " +
+					result.toolCallId +
+					".]",
+			};
+		});
+		const output = result.details?.output;
+		if (
+			old &&
+			result.toolName === "bash" &&
+			typeof output === "string" &&
+			output.length >= 1024 &&
+			result.content.some((b) => b.text?.includes(output))
+		) {
+			const { output: duplicate, ...details } = result.details!;
+			copy[index] = { ...message, content, details };
+		} else if (changed) copy[index] = { ...message, content };
+	}
+	return copy;
+}
 const DEFAULT_SYSTEM_IDENTITY =
 	"You are PhysGo Agent, a research assistant for physics. Work on the user's current question and use tools and research methods only when needed.\n" +
 	"Judge independently from evidence. Explain material errors or counterexamples. When challenged, recheck and revise or stand firm without flattery.\n" +
@@ -1557,6 +1692,11 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 		| undefined;
 	function buildRuntimeSystemPrompt(): string {
 		const sections = [identityPrompt];
+		if (!options.systemIdentity?.trim()) {
+			sections.push(
+				"Identify the deliverable and start with the smallest test that can distinguish plausible answers. Scale verification to risk. Reuse valid evidence. Once required checks are complete, deliver unless further work could change the conclusion, meet an outstanding requirement or substantially reduce remaining cost.",
+			);
+		}
 		const state = runtimePromptState;
 		if (state !== undefined) {
 			const active = new Set(state.getActiveToolNames());
@@ -1811,6 +1951,16 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 	let scheduledCompaction: ScheduledCompaction | undefined;
 	let sessionTransitionInFlight = false;
 	let pendingAuthorizations = 0;
+	// Delivery is scoped to the existing run. Nothing here queues a prompt.
+	const deliveries = new Deliveries();
+	const dependencyWaits = new Set<AbortController>();
+	function isDependency(name: string, args: unknown) {
+		const input = args as { action?: unknown; aliases?: unknown } | undefined;
+		return (
+			(name === "background" && input?.action === "wait") ||
+			(name === "list_agents" && Array.isArray(input?.aliases))
+		);
+	}
 	let pendingToolExecutions = 0;
 	let pendingQuestions = 0;
 	let pendingCommands = 0;
@@ -2010,7 +2160,8 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 			);
 		}
 		const executeTool = createNestedToolExecutor({ toolCallId, depth, signal });
-		const countsAsPendingTool = !background;
+		const wait = !background && isDependency(entry.registration.name, params) ? new AbortController() : undefined;
+		const countsAsPendingTool = !background && !wait;
 		if (params && typeof params === "object" && !Array.isArray(params)) {
 			const record = params as Record<string, unknown>;
 			const target =
@@ -2037,6 +2188,10 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 					],
 				};
 			}
+		}
+		if (wait) {
+			dependencyWaits.add(wait);
+			signal = signal ? AbortSignal.any([signal, wait.signal]) : wait.signal;
 		}
 		if (countsAsPendingTool) pendingToolExecutions += 1;
 		try {
@@ -2082,13 +2237,22 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 				},
 				params,
 			);
-			const normalized = normalizeToolResult(result, entry.registration.name);
+			let normalized = normalizeToolResult(result, entry.registration.name);
+			if (activeRun && depth === 0 && ["background", "list_agents"].includes(entry.registration.name))
+				normalized = deliveries.result(
+					sessionId,
+					sessionEntriesSource.sessionManager.getBranch(),
+					toolCallId,
+					params,
+					normalized,
+				);
 			if (!grant.userNote) return normalized;
 			return {
 				...normalized,
 				content: [...normalized.content, { type: "text", text: `\nUser note: ${grant.userNote}` }],
 			};
 		} finally {
+			if (wait) dependencyWaits.delete(wait);
 			if (countsAsPendingTool) pendingToolExecutions -= 1;
 		}
 	}
@@ -2122,7 +2286,10 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 			const handoff =
 				!options?.requireCompletion && canManageBash(name, depth, options?.background, options?.detached);
 			// The host's default nested helper timeout must not preempt a direct two-minute wait.
-			const timeoutMs = options?.timeoutMs ?? explicitNestedBudget ?? (handoff ? 180_000 : nestedToolTimeoutMs);
+			const timeoutMs =
+				options?.timeoutMs ??
+				explicitNestedBudget ??
+				(isDependency(name, args) ? 86_400_000 : handoff ? 180_000 : nestedToolTimeoutMs);
 			const deadline =
 				handoff && (options?.timeoutMs ?? explicitNestedBudget) !== undefined ? Date.now() + timeoutMs : undefined;
 			if (typeof timeoutMs !== "number" || !Number.isFinite(timeoutMs) || timeoutMs <= 0) {
@@ -2178,6 +2345,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 			controller.signal.addEventListener("abort", onAbort, { once: true });
 			if (controller.signal.aborted) onAbort();
 			try {
+				let attachedShell = false;
 				const inner = timer.run(async (): Promise<ToolResult> => {
 					if (controller.signal.aborted) {
 						return nestedErrorResult(`[nestedTool:ABORTED] Nested tool "${name}" was aborted.`, "ABORTED");
@@ -2226,7 +2394,12 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 							options?.background === true,
 							options?.detached === true,
 							options?.onOutput,
-							options?.onPid,
+							name === "bash" && options?.background && options.onPid
+								? (pid) => {
+										attachedShell = true;
+										options.onPid?.(pid);
+									}
+								: options?.onPid,
 							!handoff
 								? false
 								: {
@@ -2239,7 +2412,14 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 					}
 				});
 				inner.catch(() => {});
-				return await Promise.race([inner, timeoutPromise, abortPromise]);
+				try {
+					return await Promise.race([inner, timeoutPromise, abortPromise]);
+				} catch (error) {
+					// Abort initiates process-group teardown. A controlled Bash runner
+					// settles on close, so do not publish a terminal receipt before then.
+					if (attachedShell) await inner.catch(() => {});
+					throw error;
+				}
 			} catch (error) {
 				const message = errorMessage(error);
 				const code = message.includes("[nestedTool:TIMEOUT]")
@@ -2823,6 +3003,21 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 			if (activeRun) {
 				const summary = summarizeAssistantMessage(event.message);
 				if (summary) activeRunLastAssistant = summary;
+				if (
+					event.message.role === "assistant" &&
+					event.message.stopReason !== "error" &&
+					event.message.stopReason !== "aborted" &&
+					!sessionAborts &&
+					activeRunGeneration === sessionEntriesSource.generation
+				) {
+					try {
+						deliveries.acknowledge(sessionEntriesSource.sessionManager.getBranch(), (data) =>
+							rootSession.appendCustomEntry(DELIVERY_ENTRY, data),
+						);
+					} catch {
+						/* If persistence fails, prefer a repeat over dropping evidence. */
+					}
+				}
 			}
 			return;
 		}
@@ -2867,6 +3062,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 			});
 			if (normalized) bus.emit(normalized);
 			activeRunOrigin = "system";
+			deliveries.reset();
 			activeRunToken = undefined;
 			activeRun = false;
 			activeRunGeneration = 0;
@@ -2966,6 +3162,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 			const index = pendingPromptOrigins.findIndex((item) => item.token === token);
 			if (index !== -1) pendingPromptOrigins.splice(index, 1);
 			if (activeRunToken === token) {
+				deliveries.reset();
 				activeRunToken = undefined;
 				activeRunOrigin = "system";
 				activeRun = false;
@@ -3480,7 +3677,18 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 		contextTransform,
 	);
 	session.agent.transformContext = async (messages, signal) => {
-		return (await composedTransformContext(messages, signal)) as unknown as typeof messages;
+		const projected = projectToolHistory(
+			(await composedTransformContext(messages, signal)) as unknown as typeof messages,
+			options.evidenceReference && session.getActiveToolNames().includes("read")
+				? (id) => options.evidenceReference!(sessionEntriesSource.sessionId, id)
+				: undefined,
+		);
+		if (!activeRun || signal?.aborted) return projected;
+		return deliveries.project(
+			sessionEntriesSource.sessionId,
+			sessionEntriesSource.sessionManager.getBranch(),
+			projected,
+		);
 	};
 
 	interface ScopedContextState {
@@ -3654,9 +3862,33 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 					message.details && typeof message.details === "object" && !Array.isArray(message.details)
 						? (message.details as Record<string, unknown>)
 						: undefined;
+				const key =
+					message.source === "background" &&
+					detailsRecord?.reason === "finished" &&
+					detailsRecord.ownerSessionId === sessionEntriesSource.sessionId
+						? detailsRecord.jobId
+						: message.source === "subagents" &&
+								detailsRecord?.terminal &&
+								detailsRecord.parentSessionId === sessionEntriesSource.sessionId
+							? detailsRecord.resultVersion
+							: undefined;
+				if (
+					activeRun &&
+					activeRunToken &&
+					!sessionAborts &&
+					!message.signal?.aborted &&
+					owner.id === message.source &&
+					typeof key === "string" &&
+					detailsRecord
+				)
+					deliveries.queue(sessionEntriesSource.sessionId, detailsRecord, message.content);
 				const backgroundNotifyOnly = message.source === "background" && detailsRecord?.wake !== true;
 				const candidate =
-					options.scheduleWake && !backgroundNotifyOnly && owner.id === message.source && wakeOwners.has(owner)
+					options.scheduleWake &&
+					detailsRecord?.wake !== false &&
+					!backgroundNotifyOnly &&
+					owner.id === message.source &&
+					wakeOwners.has(owner)
 						? completionMessage(message)
 						: undefined;
 				const epoch = wakeEpoch;
@@ -3707,6 +3939,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 						const i = pendingPromptOrigins.findIndex((entry) => entry.token === token);
 						if (i !== -1) pendingPromptOrigins.splice(i, 1);
 						if (activeRunToken === token) {
+							deliveries.reset();
 							activeRunToken = undefined;
 							activeRunOrigin = "system";
 							activeRun = false;
@@ -3998,7 +4231,7 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 			const token = activeRunToken;
 			const generation = sessionEntriesSource.generation;
 			const runSignal = session.agent.signal;
-			return session.tryManagedSteering(
+			const accepted = await session.tryManagedSteering(
 				text,
 				() =>
 					!disposed &&
@@ -4021,6 +4254,8 @@ export async function createRuntime(options: RuntimeOptions): Promise<Runtime> {
 					pendingQuestions === 0 &&
 					pendingToolExecutions === 0,
 			);
+			if (accepted && token === activeRunToken) for (const wait of dependencyWaits) wait.abort();
+			return accepted;
 		},
 		takeSettledSteering: () => settledSteering.splice(0),
 		cancelSteering: () => [...settledSteering.splice(0), ...session.takeManagedSteering()],

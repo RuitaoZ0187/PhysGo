@@ -4,7 +4,7 @@
 
 import { spawnSync } from "node:child_process";
 import { randomUUID } from "node:crypto";
-import { existsSync } from "node:fs";
+import { existsSync, lstatSync, readdirSync } from "node:fs";
 import { resolve } from "node:path";
 import { fileURLToPath } from "node:url";
 import { createAskUserFeature } from "@physgo/ask-user";
@@ -98,6 +98,7 @@ export interface RuntimeHostOptions {
 	managedMcp?: boolean;
 	/** Explicit, separate disposable computation directory. */
 	workflowWriteRoot?: string;
+	blindMaterials?: { base: string; directory: string; files: string[] };
 	/** Optional host-owned single-worker dispatcher. Omission disables local dispatch. */
 	workflowDispatch?: WorkflowLocalDispatchPort;
 	/**
@@ -274,13 +275,44 @@ export async function createRuntimeHost(options: RuntimeHostOptions): Promise<Ru
 				options.workflow === "local" &&
 				!existsSync(resolve(cwd, "project/state/state.json")) &&
 				!existsSync(resolve(cwd, "state/state.json"))));
+	const materials = options.blindMaterials;
+	const blind = materials ? resolve(materials.base, materials.directory) : undefined;
+	if (materials && blind) {
+		if (
+			!options.subagentsFeatureOptions?.isChild ||
+			options.subagentsFeatureOptions.readOnly ||
+			options.workflow ||
+			!/^blind-[a-zA-Z0-9_-]+$/.test(materials.directory) ||
+			!isWithin(cwd, blind) ||
+			canonicalize(blind) !== blind ||
+			!materials.files.length
+		)
+			throw Error("Invalid isolated review directory");
+		const names = readdirSync(blind);
+		if (
+			names.length !== materials.files.length ||
+			names.some((name) => {
+				const info = lstatSync(resolve(blind, name));
+				return (
+					!materials.files.includes(name) ||
+					!/^\w[\w.-]*$/.test(name) ||
+					/^AGENTS\.md$/i.test(name) ||
+					!info.isFile() ||
+					info.nlink !== 1
+				);
+			})
+		)
+			throw Error("Stage only the listed original files and conventions in an independent directory");
+	}
 	const freeOrdinaryWorkspace =
+		!blind &&
 		strict &&
 		((standalone && options.workflow !== "read") ||
 			options.workflow === undefined ||
 			(repository && options.workflow === "local"));
 	const permission = createPermissionService({
 		workspaceCwd: cwd,
+		...(blind ? { enforcedWriteRoot: blind } : {}),
 		...(freeOrdinaryWorkspace
 			? {
 					ordinaryWorkspace: true,
@@ -622,6 +654,7 @@ export async function createRuntimeHost(options: RuntimeHostOptions): Promise<Ru
 				!!options.subagentHostFactory ||
 				!!(models?.getModel(route.provider, route.model) && models.hasConfiguredAuth(route.provider)));
 		const agents = createSubagentsFeature({
+			parentCost: () => kernel?.getSessionStats().cost,
 			onChatEdit(alias, tool) {
 				const work = options.stateWork;
 				if (!work?.project || options.sessionReadOnly?.()) return;
@@ -729,7 +762,7 @@ export async function createRuntimeHost(options: RuntimeHostOptions): Promise<Ru
 	const enabled =
 		!!permission.snapshot.workspace && !permission.snapshot.configError && !permission.snapshot.tmpDirError;
 	const notes =
-		auto && enabled && options.combined && options.workflow !== "read"
+		!blind && auto && enabled && options.combined && options.workflow !== "read"
 			? (await import("./personal.ts")).personal(agentDir, cwd, !!workflow && !standalone)
 			: null;
 	if (notes) features.push(notes);
@@ -818,6 +851,7 @@ export async function createRuntimeHost(options: RuntimeHostOptions): Promise<Ru
 	}
 	const candidates = productTools(options.workflow, work);
 	const available = candidates.filter((name) => {
+		if (blind && !["read", "write", "edit", "bash"].includes(name)) return false;
 		switch (name) {
 			case "goal":
 				return options.includeGoal !== false;
@@ -892,7 +926,11 @@ export async function createRuntimeHost(options: RuntimeHostOptions): Promise<Ru
 	const commandOnlySkillPath =
 		options.workflow === "local" && workflowSkills && repository ? workflowSkills.repositorySkillPath : undefined;
 	const turnFiles = new TurnFiles(cwd);
+	const evidence = new Map<string, () => string | undefined>();
 	const runtime: Runtime = await createRuntime({
+		...(!blind
+			? { evidenceReference: (sid: string, id: string) => evidence.get(JSON.stringify([sid, id]))?.() }
+			: {}),
 		fileWrites: turnFiles,
 		checkpoint: workingCheckpoint(agentDir, () => kernel, options.includeCompaction !== false),
 		resetCheckpointSchedule: () => scheduler?.reset(),
@@ -1115,7 +1153,17 @@ export async function createRuntimeHost(options: RuntimeHostOptions): Promise<Ru
 		...(commandOnlySkillPath === undefined ? {} : { commandOnlySkillPath }),
 		...(options.skillsEnabled === undefined ? {} : { skillsEnabled: options.skillsEnabled }),
 		...(options.includeGoal === false ? {} : { toolPromptSections: { goal: GOAL_GUIDANCE } }),
-		...(options.promptAdditions?.length ? { promptAdditions: options.promptAdditions } : {}),
+		...(blind
+			? {
+					promptAdditions: [
+						"Blind review. Only material root " +
+							blind +
+							" is available. Use its absolute paths, cd there for shell. No parent history, project tools or shared artifacts.",
+					],
+				}
+			: options.promptAdditions?.length
+				? { promptAdditions: options.promptAdditions }
+				: {}),
 		...(options.systemIdentity === undefined ? {} : { systemIdentity: options.systemIdentity }),
 		...(options.skipInitialSessionMetadata === undefined
 			? {}
@@ -1142,24 +1190,53 @@ export async function createRuntimeHost(options: RuntimeHostOptions): Promise<Ru
 	}
 	if (options.includeBuiltins !== false) {
 		try {
+			// Only packaged, catalogued methods may be read outside a pinned workspace.
+			// External skill roots and arbitrary siblings retain ordinary workspace rules.
+			const bundledFiles = new Set<string>();
+			if (workflowSkills && strict && (readOnlyChild || (workflow && !freeOrdinaryWorkspace))) {
+				for (const skill of runtime.skills) {
+					if (skill.source !== "builtin" || !/^[a-z0-9-]+$/.test(skill.name)) continue;
+					const dir = resolve(workflowSkills.workflowSkillPath, skill.name);
+					if (skill.filePath !== resolve(dir, "SKILL.md")) continue;
+					bundledFiles.add(skill.filePath);
+					const guide = resolve(dir, "WORKFLOW.md");
+					if (existsSync(guide)) bundledFiles.add(guide);
+					if (skill.name === "computation") {
+						const report = resolve(dir, "REPORT.md");
+						if (existsSync(report)) bundledFiles.add(report);
+					}
+				}
+			}
 			const builtinFeature = createManagedBuiltinToolsFeature(permission, {
+				...(!blind
+					? {
+							rememberEvidence: (sid: string, id: string, check: () => string | undefined) => {
+								const key = JSON.stringify([sid, id]);
+								// Reused provider IDs are ambiguous. Fail open to the original blocks.
+								evidence.set(key, evidence.has(key) ? () => undefined : check);
+							},
+						}
+					: {}),
+				bundledFiles,
 				...(backgroundFeature && (session?.tools?.includes("background") ?? true)
 					? { manageBash: backgroundFeature.manageBash }
 					: {}),
 				readOnlyTools: readOnlyChild || options.workflow === "read",
 				session: runtime.session,
-				...(readOnlyChild
-					? { workflowWriteRoot: null, restrictReadToWorkspace: true }
-					: options.workflow === "read"
-						? { workflowWriteRoot: null, restrictReadToWorkspace: strict }
-						: workflow
-							? {
-									...(work ? { workflowWriteRoot: work } : {}),
-									restrictReadToWorkspace: strict && !freeOrdinaryWorkspace,
-								}
-							: strict
-								? { ordinaryWorkspace: true }
-								: {}),
+				...(blind
+					? { workflowWriteRoot: blind, restrictReadToWorkflowWriteRoot: true }
+					: readOnlyChild
+						? { workflowWriteRoot: null, restrictReadToWorkspace: true }
+						: options.workflow === "read"
+							? { workflowWriteRoot: null, restrictReadToWorkspace: strict }
+							: workflow
+								? {
+										...(work ? { workflowWriteRoot: work } : {}),
+										restrictReadToWorkspace: strict && !freeOrdinaryWorkspace,
+									}
+								: strict
+									? { ordinaryWorkspace: true }
+									: {}),
 				...(options.backgroundFeatureOptions?.agentDir === undefined
 					? {}
 					: { detachedAgentDir: options.backgroundFeatureOptions.agentDir }),

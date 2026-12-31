@@ -2485,3 +2485,41 @@ test("module is pure/deterministic, has no forbidden runtime imports or write/mo
 	assert.equal(plan1.committed, false);
 	assert.equal(plan1.deterministic, true);
 });
+
+test("carry exact version and pending run across a checkpoint; late results do not restore the withdrawn value", () => {
+	const prior = makeCheckpoint({
+		sections: {
+			evidenceAndArtifacts: [
+				...defaultSections().evidenceAndArtifacts,
+				{
+					kind: "evidence",
+					text: "Per-site energy -2 eV, v3 table 2. Counterexample at N=4.",
+					anchors: ["file:reports/out.md"],
+				},
+			],
+			openQuestionsAndNextSteps: [
+				{ kind: "next_step", text: "job7 running. Plot depends on worker-1:2:r and job7.", anchors: ["seq:8"] },
+			],
+		},
+		toVerify: [{ text: "v2 withdrawn. Never reuse total -8 eV as per site." }],
+	});
+	const decoded = wc.parseWorkingCheckpoint(wc.renderWorkingCheckpoint(prior));
+	assert.equal(decoded.ok, true, JSON.stringify(decoded.errors));
+	const resumed = wc.buildWorkingCheckpointPrompt({
+		previousCheckpoint: decoded.value,
+		baseCheckpointId: prior.checkpointId,
+		toolCards: [{ text: "Late receipt worker-1:1:r-old, not current", anchors: ["seq:22"] }],
+	});
+	for (const term of [
+		"-2 eV",
+		"v3 table 2",
+		"N=4",
+		"job7",
+		"worker-1:2:r",
+		"v2 withdrawn",
+		"r-old",
+		"matching run",
+		"reports/out.md",
+	])
+		assert.ok(resumed.includes(term), term);
+});

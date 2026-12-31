@@ -34,7 +34,10 @@ import type { ResumeReport } from "./engine/resume/index.ts";
 import { loadWorkflowConfig, type ResolvedWorkflowConfig } from "./host/config.ts";
 import { buildWorkflowAnchor } from "./host/context.ts";
 import { getWorkflowCommandDescription, WORKFLOW_COMMAND_NAMES } from "./host/prompts.ts";
-import { WORKFLOW_READ_TOOL_PARAMETERS } from "./host/tool-schema.ts";
+import { COMPACT_READ_PARAMETERS, workflowHelp } from "./host/tool-schema.ts";
+
+export { auditCitationsContent } from "./engine/literature/citation-audit.ts";
+
 import { executeWorkflowReadTool } from "./host/tools.ts";
 
 // Both layouts use the same editorial rules. Keep them out of unrelated turns.
@@ -458,11 +461,26 @@ export function createWorkflowFeature(options: WorkflowOptions): Feature {
 				description: options.repository
 					? "Inspect project evidence. Additional reports run on an isolated copy. No project writes or acceptance. For requested workflow actions, check current capabilities and schema first. Use only workflow_apply for authorized writes. Never replay uncertain results."
 					: "Read project state and evidence. Only explicit connector requests may contact enabled services. No writes or acceptance.",
-				parameters: options.repository ? repositoryParameters : WORKFLOW_READ_TOOL_PARAMETERS,
+				parameters: options.repository ? repositoryParameters : COMPACT_READ_PARAMETERS,
 				annotations: { readOnlyHint: true, openWorldHint: false },
 				async execute(call, input) {
 					if (!active(call.signal) || call.sessionId !== sessionId || call.cwd !== workspace)
 						throw new Error("Stale workflow session");
+					if (!options.repository && isPlainObject(input) && input.op === "help") {
+						const text = Object.keys(input).every((key) => key === "op" || key === "query")
+							? workflowHelp(input.query, !!options.standalone, options.mode === "local")
+							: undefined;
+						return {
+							content: [
+								{
+									type: "text" as const,
+									text: text ?? "Use query=read or apply, optionally /operation within this project scope.",
+								},
+							],
+							...(!text ? { isError: true } : {}),
+							details: { op: "help" },
+						};
+					}
 					if (
 						isPlainObject(input) &&
 						input.op === "save_work_snapshot" &&

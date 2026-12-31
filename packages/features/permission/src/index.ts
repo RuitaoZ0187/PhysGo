@@ -75,6 +75,7 @@ export {
 	SandboxUnavailableError,
 	sandboxExecOperations,
 	sanitizePathForBwrap,
+	scienceCandidates,
 	type TempRootSecretRisk,
 } from "./sandbox.ts";
 export { buildSecretManifest, existingSecretMaskEntries, isSecretAncestor, matchSecret } from "./secrets.ts";

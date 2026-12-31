@@ -1,5 +1,6 @@
 import assert from "node:assert/strict";
 import {
+	chmodSync,
 	existsSync,
 	linkSync,
 	mkdirSync,
@@ -940,4 +941,84 @@ test("workflow_read stays trusted pass-through while workflow_apply stays unclas
 	} finally {
 		rmSync(fx.base, { recursive: true, force: true });
 	}
+});
+
+test("environment selection drops writable, shared, aliased and private code paths and invalid scalar values", () => {
+	const fx = fixture();
+	const conda = join(fx.base, "conda");
+	const compiler = join(fx.base, "compiler");
+	const shared = join(fx.base, "shared");
+	const alias = join(fx.base, "alias");
+	const hidden = join(fx.base, "hidden");
+	const secret = join(fx.home, ".ssh");
+	const extra = join(fx.base, "extra");
+	for (const dir of [join(conda, "bin"), compiler, shared, hidden, secret, extra]) mkdirSync(dir, { recursive: true });
+	chmodSync(shared, 0o777);
+	symlinkSync(fx.workspace, alias);
+	const bad = [
+		"",
+		".",
+		"relative",
+		"/dev",
+		"/sys",
+		"/proc/self",
+		fx.workspace,
+		extra,
+		hidden,
+		shared,
+		alias,
+		secret,
+		fx.agent,
+		fx.tmp,
+		join(fx.base, "missing"),
+	].join(":");
+	const { argv } = buildBwrapArgs({
+		workspace: fx.workspace,
+		homeDir: fx.home,
+		agentDir: fx.agent,
+		secrets: buildSecretManifest({ homeDir: fx.home, agentDir: fx.agent }),
+		tmpdir: fx.tmp,
+		command: "true",
+		additionalRoots: [extra],
+		hiddenRoots: [hidden],
+		env: {
+			PATH: bad,
+			PHYSGO_SCIENCE_BIN: compiler,
+			PYTHONPATH: bad,
+			CONDA_PREFIX: conda,
+			VIRTUAL_ENV: alias,
+			MPLBACKEND: "module://custom",
+			MKL_NUM_THREADS: "0",
+			OMP_NUM_THREADS: "1;env",
+			PYTHONNOUSERSITE: "no",
+			LD_LIBRARY_PATH: compiler,
+			BASH_ENV: alias,
+		},
+	});
+	const vars = new Map<string, string>();
+	argv.forEach((arg, i) => {
+		if (arg === "--setenv") vars.set(argv[i + 1], argv[i + 2]);
+	});
+	assert.equal(vars.get("CONDA_PREFIX"), conda);
+	assert.deepEqual(vars.get("PATH")?.split(":"), [
+		join(conda, "bin"),
+		compiler,
+		"/usr/local/sbin",
+		"/usr/local/bin",
+		"/usr/sbin",
+		"/usr/bin",
+		"/sbin",
+		"/bin",
+	]);
+	for (const key of [
+		"PYTHONPATH",
+		"VIRTUAL_ENV",
+		"MPLBACKEND",
+		"MKL_NUM_THREADS",
+		"OMP_NUM_THREADS",
+		"PYTHONNOUSERSITE",
+		"LD_LIBRARY_PATH",
+		"BASH_ENV",
+	])
+		assert.equal(vars.has(key), false, key);
 });

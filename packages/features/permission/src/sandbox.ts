@@ -5,7 +5,8 @@
  * - Linux only; direct spawn with `shell: false` from a neutral host cwd.
  * - Host root is mounted read-only; workspace/additional roots/temp roots and
  *   one-time approved targets are rw binds; Secret masks are appended LAST.
- * - Workflow shells use a separate mount layout and network namespace. The\n *   general workspace shell retains its configured network access.
+ * - Workflow shells use a separate mount layout and network namespace. The
+ *   general workspace shell retains its configured network access.
  * - Never falls back to a raw shell on probe/layout failure.
  */
 
@@ -24,7 +25,9 @@ import {
 	lstatSync,
 	mkdirSync,
 	openSync,
+	readdirSync,
 	readFileSync,
+	realpathSync,
 	statSync,
 	unlinkSync,
 	writeFileSync,
@@ -160,33 +163,86 @@ export function probeBwrap(opts: { bwrapPath?: string; bashPath?: string } = {})
 	};
 }
 
-/** Keep absolute PATH entries, drop relative/empty/Secret/pseudo entries. */
+const THREAD_KEYS = [
+	"OMP_NUM_THREADS",
+	"OPENBLAS_NUM_THREADS",
+	"MKL_NUM_THREADS",
+	"NUMEXPR_NUM_THREADS",
+	"BLIS_NUM_THREADS",
+];
+const PYTHON_FLAGS = ["PYTHONNOUSERSITE", "PYTHONDONTWRITEBYTECODE"];
+const PREFIX_KEYS = ["VIRTUAL_ENV", "CONDA_PREFIX"];
+
+/** Launcher uses inert names so host-side helpers never load a caller's Python modules. */
+export function scienceCandidates(env: NodeJS.ProcessEnv): NodeJS.ProcessEnv {
+	const result: NodeJS.ProcessEnv = {};
+	for (const key of [
+		...THREAD_KEYS,
+		...PYTHON_FLAGS,
+		...PREFIX_KEYS,
+		"PYTHONPATH",
+		"MPLBACKEND",
+		"PHYSGO_SCIENCE_BIN",
+	]) {
+		const value = env["PHYSGO_BASH_" + key] ?? env[key];
+		if (value && value.length <= 16384) result[key] = value;
+	}
+	return result;
+}
+
+function scalarArgs(env: NodeJS.ProcessEnv, scratch: string): string[] {
+	const args: string[] = [];
+	for (const key of THREAD_KEYS) {
+		const value = env[key];
+		if (value && /^[1-9]\d{0,8}$/.test(value)) args.push("--setenv", key, value);
+	}
+	for (const key of PYTHON_FLAGS) if (env[key] === "1") args.push("--setenv", key, "1");
+	if (env.MPLBACKEND?.toLowerCase() === "agg")
+		args.push("--setenv", "MPLBACKEND", "Agg", "--setenv", "MPLCONFIGDIR", path.join(scratch, "matplotlib"));
+	return args;
+}
+
+// Paths are code inputs. Accept only existing physical directories controlled by
+// the caller or root, outside sandbox writes, private roots and secret masks.
+function trustedDirectory(entry: string, manifest: SecretManifest, excluded: readonly string[]): boolean {
+	if (!path.isAbsolute(entry) || entry === "/" || /[:\x00-\x1f]/.test(entry) || isPseudoPath(entry)) return false;
+	if (
+		entry !== path.resolve(entry) ||
+		excluded.some((root) => isWithin(root, entry) || isWithin(entry, root)) ||
+		matchSecret(entry, manifest) ||
+		isSecretAncestor(entry, manifest)
+	)
+		return false;
+	try {
+		for (let dir = entry; dir !== "/"; dir = path.dirname(dir)) {
+			const stat = lstatSync(dir);
+			if (!stat.isDirectory() || (stat.uid !== 0 && stat.uid !== process.getuid?.())) return false;
+			if (stat.mode & 0o022 && !(dir !== entry && stat.uid === 0 && stat.mode & 0o1000)) return false;
+		}
+		return true;
+	} catch {
+		return false;
+	}
+}
+
 export function sanitizePathForBwrap(
 	pathEnv: string | undefined,
 	homeDir: string,
 	manifest: SecretManifest,
-	agentDir?: string,
+	agentDir = path.join(homeDir, ".pi", "agent"),
+	excluded: readonly string[] = [],
 ): string {
-	void homeDir;
-	const entries: string[] = [];
-	const add = (entry: string) => {
-		if (!entry || !entry.startsWith("/")) return;
-		if (entries.includes(entry)) return;
-		if (matchSecret(entry, manifest)) return;
-		if (entry === "/proc" || entry.startsWith("/proc/") || entry === "/sys" || entry.startsWith("/sys/")) return;
-		entries.push(entry);
-	};
-	for (const entry of (pathEnv ?? "").split(":")) add(entry);
-	for (const entry of SAFE_DEFAULT_PATH.split(":")) add(entry);
-	if (agentDir) {
-		const agentBin = path.join(agentDir, "bin");
-		try {
-			if (statSync(agentBin).isDirectory()) add(agentBin);
-		} catch {
-			// optional
-		}
+	const defaults = SAFE_DEFAULT_PATH.split(":");
+	const entries = new Set<string>();
+	for (const entry of [...(pathEnv ?? "").split(":"), ...defaults]) {
+		if (
+			defaults.includes(entry)
+				? !matchSecret(entry, manifest)
+				: trustedDirectory(entry, manifest, [agentDir, ...excluded])
+		)
+			entries.add(entry);
 	}
-	return entries.join(":");
+	return [...entries].join(":");
 }
 
 export interface BuildBwrapArgsOptions {
@@ -408,9 +464,28 @@ export function buildBwrapArgs(options: BuildBwrapArgsOptions): BuildBwrapArgsRe
 
 	// Cleared environment: only explicit non-secret values are passed.
 	const env = options.env ?? process.env;
-	const safePath = sanitizePathForBwrap(env.PATH, homeDir, options.secrets, agentDir);
+	const excluded = [agentDir, tmpdir, ...bound, ...approvedBound, ...(options.hiddenRoots ?? [])];
+	const trusted = (entry: string) => trustedDirectory(entry, options.secrets, excluded);
+	const bins: string[] = [];
+	const science = scalarArgs(env, "/dev/physgo-tmp");
+	for (const key of PREFIX_KEYS) {
+		const prefix = env[key];
+		if (prefix && trusted(prefix) && trusted(path.join(prefix, "bin"))) {
+			science.push("--setenv", key, prefix);
+			bins.push(path.join(prefix, "bin"));
+		}
+	}
+	const sites = [...new Set(env.PYTHONPATH?.split(":").filter(trusted))];
+	if (sites.length) science.push("--setenv", "PYTHONPATH", sites.join(":"));
+	const safePath = sanitizePathForBwrap(
+		[...bins, env.PHYSGO_SCIENCE_BIN, env.PATH].join(":"),
+		homeDir,
+		options.secrets,
+		agentDir,
+		excluded,
+	);
 	const sandboxHome = options.sandboxHomeDir ? path.resolve(options.sandboxHomeDir) : homeDir;
-	argv.push("--clearenv");
+	argv.push("--clearenv", ...science);
 	argv.push("--setenv", "PATH", safePath);
 	argv.push("--setenv", "HOME", sandboxHome);
 	argv.push("--setenv", "TMPDIR", "/dev/physgo-tmp");
@@ -706,7 +781,7 @@ export function verifyWorkflowWriteRoot(root: WorkflowWriteRoot): void {
 }
 
 /** Pin the authorized directory and refuse mounts inside its writable tree. */
-export function openWorkflowWriteRoot(root: WorkflowWriteRoot): number {
+export function openWorkflowWriteRoot(root: WorkflowWriteRoot, read = false): number {
 	verifyWorkflowWriteRoot(root);
 	const fd = openSync(root.path, fsConstants.O_RDONLY | fsConstants.O_DIRECTORY | fsConstants.O_NOFOLLOW);
 	try {
@@ -715,7 +790,7 @@ export function openWorkflowWriteRoot(root: WorkflowWriteRoot): number {
 			const mountPoint = line
 				.split(" ")[4]
 				?.replace(/\\([0-7]{3})/g, (_, code: string) => String.fromCharCode(Number.parseInt(code, 8)));
-			if (mountPoint && isWithin(root.path, mountPoint)) {
+			if (mountPoint && !(read && mountPoint === root.path) && isWithin(root.path, mountPoint)) {
 				throw new SandboxLayoutError("Workflow write root contains a mounted filesystem");
 			}
 		}
@@ -736,12 +811,79 @@ async function verifyWorkflowShellFiles(rootFd: number, root: WorkflowWriteRoot,
 	}
 }
 
+// Workflow shells have no host / mount. Pin only explicitly selected dependencies,
+// never PATH or a workspace parent. The writable work fd stays at 3.
+function workflowScience(options: SandboxRuntimeOptions, fds: number[]) {
+	const env = options.env ?? {};
+	const excluded = [
+		options.workspace,
+		options.agentDir ?? path.join(options.homeDir, ".pi", "agent"),
+		...(options.hiddenRoots ?? []),
+		...(options.additionalRoots ?? []),
+		...(options.tmpdir ? [options.tmpdir] : []),
+	];
+	const selected = new Set<string>();
+	const args = scalarArgs(env, "/tmp");
+	function allow(entry: string) {
+		if (
+			!entry ||
+			path.dirname(entry) === "/" ||
+			/^\/(?:etc|var|root|run|sys|dev|proc|boot)(\/|$)/.test(entry) ||
+			/^\/home\/[^/]+$/.test(entry) ||
+			isWithin(entry, options.homeDir) ||
+			!trustedDirectory(entry, options.secrets, excluded)
+		)
+			return false;
+		if (!isWithin("/usr", entry)) selected.add(entry);
+		return true;
+	}
+	const bins: string[] = [];
+	for (const key of PREFIX_KEYS) {
+		const prefix = env[key];
+		if (!prefix) continue;
+		const bin = path.join(prefix, "bin");
+		if (!trustedDirectory(bin, options.secrets, excluded) || !allow(prefix))
+			throw new SandboxLayoutError(
+				key +
+					" must select a trusted physical environment with bin outside workspace/private roots. Use a separate read-only environment or unset the prefix.",
+			);
+		args.push("--setenv", key, prefix);
+		bins.push(bin);
+	}
+	const sites = [...new Set(env.PYTHONPATH?.split(":").filter(allow))];
+	if (sites.length) args.push("--setenv", "PYTHONPATH", sites.join(":"));
+	bins.push(...(env.PHYSGO_SCIENCE_BIN?.split(":").filter(allow) ?? []), "/usr/bin", "/bin");
+	const mounts: string[] = [];
+	// Debian linker names for BLAS/LAPACK point through /etc/alternatives.
+	// Recreate only those links whose final destination is already in /usr.
+	if (existsSync("/etc/alternatives"))
+		for (const name of readdirSync("/etc/alternatives")) {
+			if (!/^lib(?:lapack|blas)\.(?:a|so(?:\.\d+)?)-[\w-]+$/.test(name)) continue;
+			const file = "/etc/alternatives/" + name;
+			if (!existsSync(file)) continue;
+			const target = realpathSync(file);
+			if (isWithin("/usr/lib", target) && statSync(target).isFile()) mounts.push("--symlink", target, file);
+		}
+	for (const entry of selected) {
+		if ([...selected].some((other) => other !== entry && isWithin(other, entry))) continue;
+		if (fds.length >= 64)
+			throw new SandboxLayoutError("Too many independent science mounts. Select one environment.");
+		const fd = openSync(entry, fsConstants.O_RDONLY | fsConstants.O_DIRECTORY | fsConstants.O_NOFOLLOW);
+		fds.push(fd);
+		if (realpathSync("/proc/self/fd/" + fd) !== entry || !trustedDirectory(entry, options.secrets, excluded))
+			throw new SandboxLayoutError("Science directory changed before mount.");
+		mounts.push("--ro-bind-fd", String(3 + fds.length), entry);
+	}
+	return { args, mounts, path: [...new Set(bins)].join(":") };
+}
+
 function buildWorkflowBwrapArgs(
 	bwrap: string,
 	workspace: string,
 	root: WorkflowWriteRoot,
 	command: string,
-	bashPath = BASH_PATH,
+	bashPath: string,
+	science: ReturnType<typeof workflowScience>,
 ): string[] {
 	return [
 		bwrap,
@@ -759,6 +901,7 @@ function buildWorkflowBwrapArgs(
 		"--die-with-parent",
 		"--tmpfs",
 		"/tmp",
+		...science.mounts,
 		"--dir",
 		workspace,
 		"--tmpfs",
@@ -773,9 +916,10 @@ function buildWorkflowBwrapArgs(
 		"3",
 		root.path,
 		"--clearenv",
+		...science.args,
 		"--setenv",
 		"PATH",
-		"/usr/bin:/bin",
+		science.path,
 		"--setenv",
 		"HOME",
 		"/tmp",
@@ -929,6 +1073,7 @@ function killGroup(pid: number | undefined, child?: ReturnType<typeof spawn>): v
 interface PreparedBwrapInvocation {
 	argv: string[];
 	rootFd?: number;
+	scienceFds?: number[];
 }
 
 /**
@@ -960,13 +1105,22 @@ async function prepareBwrapInvocation(
 			throw new SandboxLayoutError("Workflow write root must be a workspace subdirectory");
 		}
 		const rootFd = openWorkflowWriteRoot(workflowRoot);
+		const scienceFds: number[] = [];
 		try {
 			await verifyWorkflowShellFiles(rootFd, workflowRoot, options.signal);
 			options.signal?.throwIfAborted();
-			const argv = buildWorkflowBwrapArgs(bwrap, options.workspace, workflowRoot, command, bashPath);
-			return { argv, rootFd };
+			const argv = buildWorkflowBwrapArgs(
+				bwrap,
+				options.workspace,
+				workflowRoot,
+				command,
+				bashPath,
+				workflowScience(options, scienceFds),
+			);
+			return { argv, rootFd, scienceFds };
 		} catch (error) {
 			closeSync(rootFd);
+			for (const fd of scienceFds) closeSync(fd);
 			throw error;
 		}
 	}
@@ -1021,7 +1175,7 @@ export async function runBashSandboxed(
 	if (options.signal?.aborted) throw new Error("aborted");
 
 	const workflowRoot = options.workflowWriteRoot;
-	const { argv, rootFd } = await prepareBwrapInvocation(command, cwd, options, bwrap, bashPath);
+	const { argv, rootFd, scienceFds = [] } = await prepareBwrapInvocation(command, cwd, options, bwrap, bashPath);
 
 	const timeoutMs =
 		options.timeoutMs !== undefined
@@ -1044,7 +1198,8 @@ export async function runBashSandboxed(
 				cwd: "/",
 				env: { PATH: SAFE_DEFAULT_PATH, LANG: "C.UTF-8" },
 				detached: true,
-				stdio: rootFd === undefined ? ["ignore", "pipe", "pipe"] : ["ignore", "pipe", "pipe", rootFd],
+				stdio:
+					rootFd === undefined ? ["ignore", "pipe", "pipe"] : ["ignore", "pipe", "pipe", rootFd, ...scienceFds],
 				windowsHide: true,
 			});
 		} catch (error) {
@@ -1052,6 +1207,7 @@ export async function runBashSandboxed(
 			return;
 		} finally {
 			if (rootFd !== undefined) closeSync(rootFd);
+			for (const fd of scienceFds) closeSync(fd);
 		}
 		if (typeof child.pid === "number" && Number.isSafeInteger(child.pid) && child.pid > 0) {
 			try {
@@ -1512,10 +1668,12 @@ export async function runBashDetached(
 			: DETACHED_HANDSHAKE_TIMEOUT_MS;
 	const prepared = await prepareBwrapInvocation(command, cwd, options, bwrap, bashPath);
 	const rootFd = prepared.rootFd;
+	const scienceFds = prepared.scienceFds ?? [];
 	let rootFdOpen = rootFd !== undefined;
 	const closeRootFd = () => {
 		if (rootFd === undefined || !rootFdOpen) return;
 		rootFdOpen = false;
+		for (const fd of scienceFds) closeSync(fd);
 		try {
 			closeSync(rootFd);
 		} catch {
@@ -1535,11 +1693,13 @@ export async function runBashDetached(
 			logPath: paths.logPath,
 			resultPath: paths.resultPath,
 			startedAt,
-			...(rootFd === undefined ? {} : { inheritRootFd: true }),
+			...(rootFd === undefined ? {} : { inheritRootFd: true, scienceCount: scienceFds.length }),
 		};
 		writeDetachedSpec(paths, spec);
 		const stdio: Array<"ignore" | "ipc" | number> =
-			rootFd === undefined ? ["ignore", "ignore", "ignore", "ipc"] : ["ignore", "ignore", "ignore", rootFd, "ipc"];
+			rootFd === undefined
+				? ["ignore", "ignore", "ignore", "ipc"]
+				: ["ignore", "ignore", "ignore", rootFd, ...scienceFds, "ipc"];
 		try {
 			child = spawn(nodePath, [supervisorPath, paths.specPath], {
 				shell: false,

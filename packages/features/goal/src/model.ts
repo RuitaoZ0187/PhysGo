@@ -402,7 +402,7 @@ export function renderGoalStatus(title: string, goal: GoalSnapshot, activation: 
 export const GOAL_USAGE = "Usage: /goal [<objective>|clear|edit <objective>|pause|resume]";
 
 export const GOAL_GUIDANCE =
-	"Use one persistent goal only for a long-running multi-step objective from a direct human request. Read goal_id and revision before changes. " +
+	"Use one persistent goal only for a long-running multi-step objective from a direct human request. Internal plans need no goal. Read goal_id and revision before changes. " +
 	"Pause only on human request. After opening, resuming or forking a session, use action=resume on a direct request to continue a disarmed active goal. Only the user can resume a paused goal via /goal resume. " +
 	"The default automatic round budget is " +
 	DEFAULT_MAX_GOAL_ROUNDS +

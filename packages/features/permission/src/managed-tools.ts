@@ -77,6 +77,7 @@ const PDFTOTEXT_PATH = "/usr/bin/pdftotext";
 export const MANAGED_BUILTIN_TOOL_NAMES = ["bash", "read", "write", "edit"] as const;
 
 export interface ManagedBuiltinToolsOptions {
+	readonly rememberEvidence?: (session: string, call: string, check: () => string | undefined) => void;
 	readonly manageBash?: (
 		command: string,
 		context: ToolExecutionContext,
@@ -89,6 +90,8 @@ export interface ManagedBuiltinToolsOptions {
 	readonly strictWorkspace?: boolean;
 	/** Pin Workflow host reads to the workspace independently of the narrower write scope. */
 	readonly restrictReadToWorkspace?: boolean;
+	/** Exact read-only packaged resources provided by the composition root. */
+	readonly bundledFiles?: ReadonlySet<string>;
 	/** Session used for permission audit entries (optional for headless library use). */
 	readonly session?: SessionPort;
 	/** Host-selected artifact directory, or null to disable all managed writes in Workflow mode. */
@@ -106,6 +109,7 @@ export interface ManagedBuiltinToolsOptions {
 type BoundOptions = Omit<ManagedBuiltinToolsOptions, "workflowWriteRoot"> & {
 	readonly workflowWriteRoot?: WorkflowWriteRoot | null;
 	readonly readRoot?: WorkflowWriteRoot;
+	readonly resourceRoots?: ReadonlyMap<string, WorkflowWriteRoot>;
 };
 
 function writeRoot(options: BoundOptions): WorkflowWriteRoot | undefined {
@@ -189,7 +193,7 @@ function validateBashInput(input: unknown): { command: string; timeoutMs: number
 	}
 	const record = input as Record<string, unknown>;
 	for (const key of Object.keys(record)) {
-		if (key !== "command" && key !== "timeout" && key !== "foreground") {
+		if (key !== "command" && key !== "timeout" && key !== "foreground" && key !== "strict" && key !== "name") {
 			throw new Error(`[builtin:bash] unknown field: ${key}`);
 		}
 	}
@@ -208,7 +212,11 @@ function validateBashInput(input: unknown): { command: string; timeoutMs: number
 		}
 		timeoutMs = Math.floor(record.timeout * 1000);
 	}
-	return { command: record.command, timeoutMs };
+	if (record.name !== undefined && typeof record.name !== "string")
+		throw new Error("[builtin:bash] name must be a string");
+	if (record.strict !== undefined && typeof record.strict !== "boolean")
+		throw new Error("[builtin:bash] strict must be boolean");
+	return { command: record.strict ? "set -eo pipefail\n" + record.command : record.command, timeoutMs };
 }
 
 function validatePathInput(input: unknown, tool: string, mode: "read" | "write" | "edit"): Record<string, unknown> {
@@ -218,7 +226,7 @@ function validatePathInput(input: unknown, tool: string, mode: "read" | "write" 
 	const record = input as Record<string, unknown>;
 	const allowed =
 		mode === "read"
-			? new Set(["path", "offset", "limit", "tail", "charOffset", "lineNumbers"])
+			? new Set(["path", "offset", "limit", "tail", "charOffset", "lineNumbers", "reviewedImages"])
 			: mode === "write"
 				? new Set(["path", "content"])
 				: new Set(["path", "edits", "oldText", "newText"]);
@@ -232,6 +240,12 @@ function validatePathInput(input: unknown, tool: string, mode: "read" | "write" 
 		throw new Error(`[builtin:${tool}] content must be a string`);
 	}
 	if (mode === "read") {
+		const reviewed = record.reviewedImages;
+		if (
+			reviewed !== undefined &&
+			(!Array.isArray(reviewed) || reviewed.some((p) => typeof p !== "string" || !p.trim()))
+		)
+			throw new Error("[builtin:read] reviewedImages must list previously reviewed image paths");
 		for (const key of ["offset", "limit", "tail"] as const) {
 			const value = record[key];
 			if (value === undefined) continue;
@@ -440,8 +454,8 @@ function verifyFileVersion(before: Stats | undefined, filename: string): void {
 	}
 }
 
-function openWorkflowParent(root: WorkflowWriteRoot, target: string): number {
-	let parentFd = openWorkflowWriteRoot(root);
+function openWorkflowParent(root: WorkflowWriteRoot, target: string, read = false): number {
+	let parentFd = openWorkflowWriteRoot(root, read);
 	try {
 		const subdirectory = relative(root.path, dirname(target));
 		if (subdirectory) {
@@ -989,14 +1003,16 @@ function createBashTool(permission: PermissionService, options: BoundOptions): T
 			: "Run sandboxed bash. Check retained logs if output is truncated.",
 
 		promptGuidelines: [
-			"A completed call can have a nonzero exit. Check exitCode, timeouts and the full log. Exit code 0 only signals normal termination. Check logs for errors, convergence and numerical criteria, including background jobs.",
-			"Reuse scripts and parameters in workspace .tmp/ for reproducible trials. Do not auto-delete files there.",
+			"Check exitCode separately from tool errors. A search miss may be expected. Exit code 0 and log markers alone cannot establish convergence. Verify the actual numerical criteria.",
+			"Trial the real entry point and relative paths. Avoid progress-only calls and unchanged retries. Use $TMPDIR for scratch within one command. Keep reproducible scripts and parameters under the allowed write root. Do not auto-delete files there. Batch related inspections, edits and independent checks. Reuse verified outputs for report-only changes. Revalidate affected stages after source, parameter or build-path changes. First tolerance is not completion: resolve counterexamples, missing deliverables and required clean rebuilds, then finish.",
 		],
 		parameters: {
 			type: "object",
 			additionalProperties: false,
 			properties: {
 				command: { type: "string" },
+				name: { type: "string", description: "Optional handoff label" },
+				strict: { type: "boolean", description: "Opt in to set -eo pipefail for dependent steps" },
 				timeout: {
 					type: "number",
 					description: options.manageBash
@@ -1072,6 +1088,7 @@ function createBashTool(permission: PermissionService, options: BoundOptions): T
 				targets: context.approvedTargets,
 			});
 			const runtimeOptions = {
+				env: permission.bashEnv,
 				workspace,
 				additionalRoots: snapshot.config?.additionalWritableRoots ?? [],
 				approvedTargets: prepared,
@@ -1128,7 +1145,15 @@ function createBashTool(permission: PermissionService, options: BoundOptions): T
 				}
 			}
 			if (options.manageBash && context.bashHandoff && !context.background) {
-				return options.manageBash(command, context, (input as { foreground?: boolean }).foreground === true, run);
+				return options.manageBash(
+					command,
+					{
+						...context,
+						bashHandoff: { ...context.bashHandoff, name: (input as { name?: string }).name?.trim().slice(0, 80) },
+					},
+					(input as { foreground?: boolean }).foreground === true,
+					run,
+				);
 			}
 			return run(context);
 			async function run(context: ToolExecutionContext, hardLimitMs?: number): Promise<ToolResult> {
@@ -1145,6 +1170,7 @@ function createBashTool(permission: PermissionService, options: BoundOptions): T
 				let logAttempted = false;
 				const failureMarkers: string[] = [];
 				let failureCarry = "";
+				let stepFailure = false;
 				let diagnostic: { offset: number; snippet: string } | undefined;
 				const closeFullLog = (): void => {
 					if (fullLogFd !== undefined) {
@@ -1235,6 +1261,12 @@ function createBashTool(permission: PermissionService, options: BoundOptions): T
 				const scanFailureMarkers = (text: string): void => {
 					if (text.length === 0) return;
 					const combined = `${failureCarry}${text}`;
+					if (
+						/(?:^|\n)(?:Traceback \(most recent call last\):|[A-Za-z]*Error:|bash: .*: (?:command not found|No such file or directory)|[^:\n]+:\d+:\d+: (?:fatal )?error:)/m.test(
+							combined,
+						)
+					)
+						stepFailure = true;
 					const marker = findScientificFailureMarker(combined);
 					if (marker && !failureMarkers.includes(marker)) failureMarkers.push(marker);
 					// Scan before clipping. Include the carry so split markers survive a pipe boundary.
@@ -1348,11 +1380,24 @@ function createBashTool(permission: PermissionService, options: BoundOptions): T
 					const warning = scientificFailure
 						? `\n[warning: exit=0 only means the process exited normally; output contains scientific failure marker${failureMarkers.length > 1 ? "s" : ""}: ${failureMarkers.join(", ")}. Verify convergence/errors before reporting success.]`
 						: "";
-					const body = `exit=${result.exitCode === null ? "?" : result.exitCode}\n${output}${warning}`;
+					const advisory =
+						stepFailure && result.exitCode === 0
+							? "\n[diagnostic: possible earlier step failure despite final exit=0. Inspect output and use strict=true or && for dependent commands.]"
+							: "";
+					const body = `exit=${result.exitCode === null ? "?" : result.exitCode}\n${output}${warning}${advisory}`;
 					return {
 						content: [{ type: "text", text: body }],
 						details: {
 							exitCode: result.exitCode,
+							...(advisory ? { stepWarning: true } : {}),
+							outcome:
+								result.exitCode === null
+									? "unknown"
+									: result.exitCode !== 0
+										? "command-nonzero"
+										: scientificFailure
+											? "scientific-warning"
+											: "exited",
 							truncated,
 							...(truncated ? { omittedChars } : {}),
 							output,
@@ -1409,6 +1454,7 @@ function createBashTool(permission: PermissionService, options: BoundOptions): T
 						content: [{ type: "text", text: body }],
 						details: {
 							exitCode: null,
+							outcome: stopReason,
 							stopReason,
 							...(stopReason === "timeout" && timeoutSeconds !== undefined
 								? { timeoutSeconds, timeout: timeoutLabel }
@@ -1612,12 +1658,20 @@ interface OpenedReadTarget {
 	readonly close: () => void;
 }
 
+// The permission service validated the workspace. Pin for reads only; this
+// confers no write or shell authority over a top-level or mounted workspace.
+function pinReadWorkspace(path: string): WorkflowWriteRoot {
+	const info = lstatSync(path);
+	if (!info.isDirectory() || canonicalize(path) !== path)
+		throw new SandboxLayoutError("Workspace changed before read");
+	return { path, ino: info.ino, dev: info.dev };
+}
 function openReadTarget(root: WorkflowWriteRoot | undefined, resolved: string): OpenedReadTarget {
 	if (root) {
 		if (resolved === root.path || !isWithin(root.path, resolved)) {
 			throw new SandboxLayoutError("read target must stay inside the isolated work root");
 		}
-		const parentFd = openWorkflowParent(root, resolved);
+		const parentFd = openWorkflowParent(root, resolved, true);
 		let fd: number | undefined;
 		try {
 			const path = join(`/proc/self/fd/${parentFd}`, relative(dirname(resolved), resolved));
@@ -1694,12 +1748,12 @@ async function readImageBytes({ fd, before, getStat, singleLink }: OpenedReadTar
 
 /** Display only. Never run a model tool or follow aliases from a Markdown link. */
 export async function readWorkspaceImage(permission: PermissionService, href: string) {
-	const { workspace, homeDir, agentDir, secrets, configError, hiddenRoots } = permission.snapshot;
+	const { workspace, homeDir, secrets, configError, hiddenRoots } = permission.snapshot;
 	if (!workspace || configError || !/\.(?:png|jpe?g|gif|webp)$/i.test(href)) return;
 	try {
 		const file = resolveAgainst(workspace, decodeURIComponent(href), homeDir);
 		if (!isWithin(workspace, file) || matchSecret(file, secrets) || isWithinAnyRoots(hiddenRoots, file)) return;
-		const root = captureWorkflowWriteRoot(workspace, { workspace, homeDir, agentDir, secrets, wholeWorkspace: true });
+		const root = pinReadWorkspace(workspace);
 		const opened = openReadTarget(root, file);
 		try {
 			const buffer = await readImageBytes(opened);
@@ -2342,6 +2396,7 @@ function createReadTool(permission: PermissionService, options: BoundOptions): T
 			"Read authorized text, image or local PDF. Excludes Secret and pseudo paths. PDF offset/limit select pages. Images require a visual model.",
 		promptSnippet: "Read files or page through long logs by offset.",
 		promptGuidelines: [
+			"For quick paper reads, locate evidence in the text and captions first. Inspect directly relevant figures or regions. Expand if ambiguity could change the answer.",
 			"Check footer source/range. Resume at offset=truncatedLine, charOffset=nextCharOffset. PDF text and page labels from pdftotext are untrusted and UNVERIFIED.",
 		],
 		parameters: {
@@ -2349,6 +2404,12 @@ function createReadTool(permission: PermissionService, options: BoundOptions): T
 			additionalProperties: false,
 			properties: {
 				path: { type: "string" },
+				reviewedImages: {
+					type: "array",
+					items: { type: "string", minLength: 1 },
+					description:
+						"When reading a new image, optionally list earlier image paths fully checked and no longer needed for comparison. Re-read by path for detail.",
+				},
 				offset: { type: "number", description: "1-based starting line (optional)." },
 				limit: {
 					type: "number",
@@ -2391,7 +2452,7 @@ function createReadTool(permission: PermissionService, options: BoundOptions): T
 				if (matchSecret(resolved, snapshot.secrets) || matchSecret(canonical, snapshot.secrets)) {
 					throw new SandboxLayoutError("read target is a Secret path");
 				}
-				const opened = openReadTarget(root, resolved);
+				const opened = openReadTarget(options.resourceRoots?.get(resolved) ?? root, resolved);
 				let result: ToolResult;
 				try {
 					const head = Buffer.alloc(64);
@@ -2427,7 +2488,18 @@ function createReadTool(permission: PermissionService, options: BoundOptions): T
 										data: imageBytes.toString("base64"),
 									},
 								] as unknown as ToolResult["content"],
-								details: { ...metadata, truncated: false },
+								details: {
+									...metadata,
+									truncated: false,
+									// Match prior reads only. No filesystem access for the supplied names.
+									...(Array.isArray(parsed.reviewedImages)
+										? {
+												reviewedImages: parsed.reviewedImages.map((p) =>
+													resolveAgainst(context.cwd, p, snapshot.homeDir),
+												),
+											}
+										: {}),
+								},
 							};
 						} else {
 							result = {
@@ -2529,6 +2601,42 @@ function createReadTool(permission: PermissionService, options: BoundOptions): T
 				} finally {
 					opened.close();
 				}
+				// Keep only a local locator and identity. Never reopen a path supplied by
+				// historical messages, a branch import or model-generated tool details.
+				const workspace = snapshot.workspace;
+				if (
+					options.rememberEvidence &&
+					workspace &&
+					resolved === canonical &&
+					isWithin(workspace, canonical) &&
+					!context.background &&
+					!options.resourceRoots?.has(canonical) &&
+					(result.details as { image?: boolean })?.image
+				) {
+					const before = opened.before;
+					const selector = JSON.stringify({ path: canonical });
+					options.rememberEvidence(context.sessionId, context.toolCallId, () => {
+						const now = permission.snapshot;
+						if (
+							now.workspace !== workspace ||
+							now.configError ||
+							isWithinAnyRoots(now.hiddenRoots, canonical) ||
+							matchSecret(canonical, now.secrets)
+						)
+							return;
+						try {
+							const file = openReadTarget(root ?? pinReadWorkspace(workspace), canonical);
+							try {
+								verifyReadUnchanged(before, file.before, true);
+								return selector;
+							} finally {
+								file.close();
+							}
+						} catch {
+							return;
+						}
+					});
+				}
 				writeAudit(options.session, context, "read", "executed", "allow", {
 					targets: [{ path: canonical, kind: "file" }],
 				});
@@ -2572,12 +2680,24 @@ export function createManagedBuiltinToolsFeature(
 	}
 	let readRoot = options.restrictReadToWorkflowWriteRoot ? root : undefined;
 	if (options.restrictReadToWorkspace) {
-		const { workspace, homeDir, agentDir, secrets } = permission.snapshot;
+		const { workspace } = permission.snapshot;
 		if (!workspace || options.restrictReadToWorkflowWriteRoot)
 			throw new SandboxLayoutError("Invalid workspace read scope");
-		readRoot = captureWorkflowWriteRoot(workspace, { workspace, homeDir, agentDir, secrets, wholeWorkspace: true });
+		readRoot = pinReadWorkspace(workspace);
+	}
+	const resourceRoots = new Map<string, WorkflowWriteRoot>();
+	if (readRoot) {
+		for (const file of options.bundledFiles ?? []) {
+			const path = dirname(file);
+			const info = lstatSync(path);
+			if (!info.isDirectory() || canonicalize(file) !== file) continue;
+			// Reuse pinned, no-follow reads. Never add these directories to the shell or write roots.
+			resourceRoots.set(file, { path, dev: info.dev, ino: info.ino });
+		}
 	}
 	const bound: BoundOptions = {
+		rememberEvidence: options.rememberEvidence,
+		resourceRoots,
 		...(options.manageBash ? { manageBash: options.manageBash } : {}),
 		...(options.session === undefined ? {} : { session: options.session }),
 		...(root === undefined ? {} : { workflowWriteRoot: root }),

@@ -337,7 +337,13 @@ if ! command -v wl-copy xclip xsel >/dev/null; then
   clipboard+=(PI_CLIPBOARD_OSC52=1)
 fi
 if [[ -S "${SSH_AUTH_SOCK:-}" && -O "$SSH_AUTH_SOCK" ]]; then clipboard+=("PHYSGO_SSH_AGENT_SOCKET=$SSH_AUTH_SOCK"); fi
-exec env -i "${clipboard[@]}" HOME="$profile/home" TMPDIR="$profile/tmp" PI_CODING_AGENT_DIR="$profile/agent" \
+# Pass only scientific candidates under inert names. The sandbox validates
+# directory ownership, writable roots and values before setting child variables.
+science=()
+for key in VIRTUAL_ENV CONDA_PREFIX PYTHONPATH PHYSGO_SCIENCE_BIN PYTHONNOUSERSITE PYTHONDONTWRITEBYTECODE MPLBACKEND OMP_NUM_THREADS OPENBLAS_NUM_THREADS MKL_NUM_THREADS NUMEXPR_NUM_THREADS BLIS_NUM_THREADS; do
+  if [[ -n "${!key:-}" ]]; then science+=("PHYSGO_BASH_$key=${!key}"); fi
+done
+exec env -i "${science[@]}" "${clipboard[@]}" HOME="$profile/home" TMPDIR="$profile/tmp" PI_CODING_AGENT_DIR="$profile/agent" \
   PATH="$(dirname "$node"):$PATH" LANG=C.UTF-8 TERM="${TERM:-xterm-256color}" COLORTERM="${COLORTERM:-}" \
   ${selected_state:+PHYSGO_SELECTED_STATE="$selected_state"} \
   PHYSGO_DISPLAY_HOME="$original_home" PHYSGO_DATA_ROOT="$data_root" \

@@ -74,6 +74,7 @@ export interface SubagentWorkerRuntimeConfig {
 }
 
 export interface SubagentHostStartRequest {
+	readonly blind?: { directory: string; files: string[] };
 	readonly chatCreatedAt?: number;
 	readonly images?: PromptImage[];
 	readonly persistSession?: boolean;
@@ -185,6 +186,8 @@ export type SubagentHostEvent =
 	| { readonly type: "tool"; readonly alias: string; readonly tool: AgentToolObservation }
 	| {
 			readonly type: "status";
+			readonly cost?: number;
+			readonly tools?: readonly string[];
 			readonly alias: string;
 			readonly status: SubagentHostStatus;
 			readonly terminal?: "completed" | "aborted";
@@ -210,6 +213,7 @@ export interface SubagentHostPort {
 }
 
 export interface SubagentsFeatureOptions {
+	readonly parentCost?: () => number | undefined;
 	readonly history?: PanelSource;
 	readonly onChatEdit?: (alias: string, tool: string) => void;
 	readonly interactive?: InteractiveSubagents;
@@ -241,6 +245,10 @@ export interface SubagentsFeatureOptions {
 }
 
 export interface SubagentAgentInfo {
+	readonly estimatedSessionCost?: number;
+	readonly tools?: readonly string[];
+	readonly reused?: boolean;
+	readonly blind?: boolean;
 	readonly alias: string;
 	readonly taskId?: string;
 	readonly role: RoleName;
@@ -278,6 +286,10 @@ export function reserveSaveWorkResult(panel: AgentsPanel) {
 }
 
 interface ManagedSubagent {
+	estimatedSessionCost?: number;
+	tools?: readonly string[];
+	blind?: boolean;
+	reused?: boolean;
 	readonly originalTask: string;
 	readonly alias: string;
 	readonly taskId: string;
@@ -294,6 +306,8 @@ interface ManagedSubagent {
 	executionBatch: number;
 	status: SubagentHostStatus;
 	summary?: string;
+	fullSummary?: string;
+	lastPanelSummary?: string;
 	lastNotifiedStatus?: SubagentHostStatus;
 	runId: string;
 	interrupted?: boolean;
@@ -480,9 +494,11 @@ const SUBAGENT_INPUT_KEYS = new Set([
 	"model",
 	"reasoning_effort",
 	"new_agent_reason",
+	"blind",
+	"reuse",
 ]);
 const SEND_MESSAGE_INPUT_KEYS = new Set(["to", "message", "mode"]);
-const LIST_AGENTS_INPUT_KEYS = new Set(["role", "status", "cursor", "limit"]);
+const LIST_AGENTS_INPUT_KEYS = new Set(["role", "status", "cursor", "limit", "aliases", "waitFor", "timeout", "full"]);
 
 function resolveCodexSelection(
 	config: SubagentsConfig,
@@ -646,7 +662,7 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 		},
 	): ManagedSubagent | undefined {
 		for (const record of agents.values()) {
-			if (record.role !== role || record.status !== "idle" || !record.handle) continue;
+			if (record.blind || record.role !== role || record.status !== "idle" || !record.handle) continue;
 			if (record.taskMode !== request.taskMode || record.contextMode !== request.contextMode) continue;
 			if (record.label !== request.label) continue;
 			if (
@@ -675,12 +691,20 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 	}
 
 	function snapshot(record: ManagedSubagent): SubagentAgentInfo {
-		return { ...panelSnapshot(record), ...agentReceipt(record) };
+		return {
+			...panelSnapshot(record, false),
+			...(record.estimatedSessionCost === undefined ? {} : { estimatedSessionCost: record.estimatedSessionCost }),
+			...agentReceipt(record),
+			...(record.tools ? { tools: record.tools } : {}),
+			...(record.blind ? { blind: true } : {}),
+			reused: record.reused === true,
+		};
 	}
 
 	// Rendering does not need the branch-bound dispatch receipt. Resolving it projects
 	// the whole parent transcript, once per agent on every key and layout pass.
-	function panelSnapshot(record: ManagedSubagent): SubagentAgentInfo {
+	function panelSnapshot(record: ManagedSubagent, history = true): SubagentAgentInfo {
+		const summary = record.summary ?? (history ? record.lastPanelSummary : undefined);
 		return {
 			alias: record.alias,
 			role: record.role,
@@ -691,7 +715,7 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 			route: { ...record.route },
 			createdAt: record.createdAt,
 			...(record.dispatchPayloadTokens === undefined ? {} : { dispatchPayloadTokens: record.dispatchPayloadTokens }),
-			...(record.summary === undefined ? {} : { summary: record.summary }),
+			...(summary === undefined ? {} : { summary }),
 			...(record.verdict ? { verdict: record.verdict } : {}),
 			...(record.interrupted ? { interrupted: true } : {}),
 			...(record.handle?.suspended ? { suspended: true } : {}),
@@ -750,6 +774,9 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 			report(detached ? "branch-review" : tool.name);
 		}
 	}
+	const lastFailure = new Map<string, string>();
+	const blindDirectories = new Set<string>();
+	const warnedFailure = new Set<string>();
 	function handleEvent(event: unknown): void {
 		if (disposed) return;
 		if (!event || typeof event !== "object" || Array.isArray(event)) return;
@@ -764,6 +791,21 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 			if (raw.type === "tool") {
 				const { tool } = event as Extract<SubagentHostEvent, { type: "tool" }>;
 				if (tool) observeWork(raw.alias, tool, known);
+				if (known && tool?.state === "error") {
+					const version = resultVersion(known);
+					if (lastFailure.get(known.alias) === tool.name && !warnedFailure.has(version)) {
+						warnedFailure.add(version);
+						notify(
+							"Repeated " +
+								tool.name +
+								" errors by " +
+								known.alias +
+								". Inspect progress before retrying. Run still active.",
+							{ alias: known.alias, reason: "diagnostic", wake: false },
+						);
+					}
+					lastFailure.set(known.alias, tool.name);
+				} else if (tool?.state === "ok") lastFailure.delete(raw.alias);
 			}
 			commands?.event(event as SubagentHostEvent);
 			return;
@@ -803,6 +845,9 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 			return;
 		}
 		if (raw.type !== "status") return;
+		if (typeof raw.cost === "number" && Number.isFinite(raw.cost) && raw.cost >= 0)
+			record.estimatedSessionCost = raw.cost;
+		if (Array.isArray(raw.tools) && raw.tools.every((t) => typeof t === "string")) record.tools = raw.tools;
 		const allowed: readonly string[] = ["running", "idle", "failed", "offline"];
 		if (typeof raw.status !== "string" || !allowed.includes(raw.status)) return;
 		const status = raw.status as SubagentHostStatus;
@@ -812,9 +857,15 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 			return;
 		}
 		if (record.runStatus && record.lastNotifiedStatus !== undefined) return;
+		if (status !== "running" && record.lastNotifiedStatus === status) return;
 		if (status === "running" && record.status !== "running") {
 			record.runId = randomUUID();
 			record.executionBatch += 1;
+			// The panel retains the previous completion as history. Never
+			// return that history as the new version's tool result.
+			record.lastPanelSummary = record.summary ?? record.lastPanelSummary;
+			record.summary = undefined;
+			record.fullSummary = undefined;
 			record.branchLeafId = currentBranchLeafId();
 			record.artifactPaths = undefined;
 		}
@@ -832,12 +883,15 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 			typeof verdict === "string" && ["pass", "needs_revision", "warning", "unverified"].includes(verdict)
 				? verdict
 				: undefined;
-		if (summary !== undefined) record.summary = summary;
+		if (summary !== undefined) {
+			record.summary = summary;
+			record.fullSummary =
+				typeof raw.summary === "string" && raw.summary.length > 4000 ? clampText(raw.summary, 16000) : undefined;
+		}
 		if (status === "running") {
 			record.lastNotifiedStatus = undefined;
 			return;
 		}
-		if (record.lastNotifiedStatus === status) return;
 		record.lastNotifiedStatus = status;
 		commands?.record(
 			record.alias,
@@ -883,14 +937,25 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 					? outcome.summary
 					: title
 				: title;
-		// Same 320-character excerpt as Pi. The model receives the projected evidence as
+		// Use one excerpt including evidence, never both a label and its JSON copy. Treat as
 		// untrusted data. Only display code may collapse the structured return.
+		const excerpt =
+			summary && label && !summary.includes(label) && record.verdict === "needs_revision"
+				? label + "\n" + summary
+				: summary || label;
 		const message = checked
-			? `[subagent-result ${record.alias} · verdict=${record.verdict}${hostStatus === "completed" ? "" : ` · hostStatus=${hostStatus}`}]\n${clampText(label, 320)}\n\n${clampText(summary ?? "", 320)}`.trim()
+			? `[subagent-result ${record.alias} · verdict=${record.verdict}${hostStatus === "completed" ? "" : ` · hostStatus=${hostStatus}`}]\n${clampText(excerpt, 1200)}`.trim()
 			: `Subagent ${record.alias} ${status}${summary ? `: ${summary}` : ""}`;
-		if (raw.terminal === "aborted") return;
+		if (
+			raw.terminal === "aborted" ||
+			(record.branchLeafId && !featureContext?.session.getBranch().some((entry) => entry.id === record.branchLeafId))
+		)
+			return;
 		notify(message, {
 			...agentReceipt(record),
+			...(record.branchLeafId ? { sourceLeafId: record.branchLeafId } : {}),
+			wake: false,
+			...(waiting.has(resultVersion(record)) ? { waited: true } : {}),
 			...(status === "failed"
 				? { terminal: "failed" }
 				: status === "idle" && raw.terminal === "completed"
@@ -922,7 +987,26 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 			model?: string;
 			reasoning_effort?: string;
 			new_agent_reason?: string;
+			reuse?: boolean;
+			blind?: SubagentHostStartRequest["blind"];
 		};
+		if (
+			input.blind &&
+			(input.context_mode !== "clean" ||
+				input.reuse ||
+				input.label ||
+				input.context !== undefined ||
+				options.readOnly ||
+				input.role === "codex" ||
+				!/^blind-[a-zA-Z0-9_-]+$/.test(input.blind.directory) ||
+				input.blind.files.some((file) => !/^\w[\w.-]*$/.test(file) || /^AGENTS\.md$/i.test(file)))
+		)
+			return errorResult(
+				"SUBAGENT_BLIND",
+				"Use a fresh clean local agent, a blind-* directory and an explicit flat file list. No extra context or labels.",
+			);
+		if (input.blind && blindDirectories.has(input.blind.directory))
+			return errorResult("SUBAGENT_BLIND", "Use a new material directory for each independent review.");
 		if (options.readOnly && input.task_mode !== "evidence")
 			return errorResult("SUBAGENT_READ_ONLY", "Explicit read-only subagents require task_mode=evidence.");
 		if (input.task.trim().length === 0) {
@@ -1003,7 +1087,9 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 		const idle =
 			!planned &&
 			input.new_agent_reason === undefined &&
-			!(input.role === "reviewer" && input.context_mode === "clean" && !input.label)
+			!input.blind &&
+			input.reuse !== false &&
+			(input.context_mode !== "clean" || !!input.label || (input.reuse === true && input.role !== "reviewer"))
 				? findIdle(input.role, {
 						taskMode: input.task_mode,
 						contextMode: input.context_mode,
@@ -1080,6 +1166,7 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 				idle.status = "failed";
 				return errorResult("SUBAGENT_NO_HANDLE", `subagent "${idle.alias}" has no active host handle`);
 			}
+			idle.reused = true;
 			idle.runId = randomUUID();
 			idle.executionBatch += 1;
 			idle.branchLeafId = currentBranchLeafId();
@@ -1088,6 +1175,8 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 			idle.verdict = undefined;
 			idle.status = "running";
 			idle.summary = undefined;
+			idle.fullSummary = undefined;
+			idle.lastPanelSummary = undefined;
 			idle.lastNotifiedStatus = undefined;
 			try {
 				await idleHandle.send(payload.pack, "followup");
@@ -1151,6 +1240,7 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 		}
 		const record: ManagedSubagent = {
 			originalTask: input.task,
+			...(input.blind ? { blind: true } : {}),
 			runId: randomUUID(),
 			taskId: alias,
 			executionBatch: 1,
@@ -1167,6 +1257,7 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 			dispatchPayloadTokens: payload.dispatchPayloadTokens,
 			status: "running",
 		};
+		if (input.blind) blindDirectories.add(input.blind.directory);
 		agents.set(alias, record);
 		const prompt = {
 			...(input.label === undefined ? {} : { label: input.label }),
@@ -1184,7 +1275,8 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 		commands?.changed();
 		try {
 			const handle = await host.spawn({
-				...(journal && !runStatus ? { persistSession: true } : {}),
+				...(journal && !runStatus && !input.blind ? { persistSession: true } : {}),
+				...(input.blind ? { blind: input.blind } : {}),
 				idleSuspendMinutes: config.limits.idleSuspendMinutes,
 				alias,
 				...prompt,
@@ -1225,6 +1317,7 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 				alias,
 				role: record.role,
 				reused: false,
+				...(input.blind ? { blind: input.blind } : {}),
 				status: record.status,
 				route: record.route,
 				taskMode: record.taskMode,
@@ -1289,6 +1382,8 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 		}
 		if (record.runStatus && mode !== "interrupt")
 			return errorResult("SUBAGENT_RUN_DENIED", "Run-plan tasks are immutable. Reserve a new task.");
+		if (record.blind && mode !== "interrupt")
+			return errorResult("SUBAGENT_BLIND", "Blind runs are single-use. Start another fresh verification.");
 		const handle = record.handle;
 		if (!handle) {
 			return errorResult("SUBAGENT_NO_HANDLE", `subagent "${record.alias}" has no active host handle`);
@@ -1356,12 +1451,14 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 		if (startsNewRun) {
 			record.runId = randomUUID();
 			record.executionBatch += 1;
+			record.summary = undefined;
+			record.fullSummary = undefined;
 			record.branchLeafId = currentBranchLeafId();
 			record.artifactPaths = undefined;
 			record.interrupted = false;
 			record.verdict = undefined;
 			record.status = "running";
-			record.summary = undefined;
+			record.lastPanelSummary = undefined;
 			record.lastNotifiedStatus = undefined;
 		}
 		try {
@@ -1383,14 +1480,109 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 		return successResult({ to: record.alias, mode, delivered: true, status: record.status });
 	}
 
-	function listAgents(params: unknown, executionSignal: AbortSignal | undefined): ToolResult {
+	const changes = new Set<() => void>();
+	const waiting = new Map<string, number>();
+	// Worker snapshots are cumulative per alias. Duplicate frames and followups
+	// replace that alias's last observation; they must never be added twice.
+	function estimatedCosts() {
+		const main = options.parentCost?.();
+		if (main === undefined) return {};
+		let children = 0;
+		const pending: string[] = [];
+		for (const record of agents.values()) {
+			children += record.estimatedSessionCost ?? 0;
+			if (record.status === "running" || record.estimatedSessionCost === undefined) pending.push(record.alias);
+		}
+		return { estimatedCosts: { main, children, total: main + children, pending } };
+	}
+	function changed() {
+		for (const check of changes) check();
+	}
+	async function listAgents(params: unknown, executionSignal: AbortSignal | undefined): Promise<ToolResult> {
 		const initial = checkUsable(executionSignal);
 		if (initial) return initial;
 		if (!hasOnlyKeys(params, LIST_AGENTS_INPUT_KEYS) || !Value.Check(listAgentsToolSchema, params)) {
 			return errorResult("SUBAGENT_INVALID_PARAMS", "invalid list_agents params (closed schema)");
 		}
+		const visible = (record: ManagedSubagent) =>
+			!record.branchLeafId || featureContext?.session.getBranch().some((e) => e.id === record.branchLeafId);
+		const group = params as { aliases?: string[]; waitFor?: "any" | "all"; timeout?: number; full?: boolean };
+		const resultOf = (r: ManagedSubagent) =>
+			group.full && r.fullSummary ? { ...snapshot(r), summary: r.fullSummary } : snapshot(r);
+		if (group.aliases || group.waitFor || group.timeout !== undefined) {
+			if (
+				!group.aliases ||
+				Object.keys(params as object).some((k) => !["aliases", "waitFor", "timeout", "full"].includes(k))
+			)
+				return errorResult("SUBAGENT_INVALID_PARAMS", "Use aliases with optional waitFor, timeout or full.");
+			const members: ManagedSubagent[] = [];
+			for (const alias of new Set(group.aliases)) {
+				const agent = agents.get(alias);
+				if (!agent || !visible(agent)) return errorResult("SUBAGENT_UNKNOWN", "No such agent on this branch.");
+				members.push(agent);
+			}
+			let clean: (() => void) | undefined;
+			const versions = members.map(resultVersion);
+			for (const v of versions) waiting.set(v, 1 + (waiting.get(v) ?? 0));
+			try {
+				return await new Promise<ToolResult>((resolve) => {
+					let timedOut = false;
+					const check = () => {
+						const stale = checkUsable(executionSignal);
+						if (stale) return resolve(stale);
+						if (
+							members.some(
+								(r, i) => !visible(r) || resultVersion(r) !== versions[i] || agents.get(r.alias) !== r,
+							)
+						)
+							return resolve(errorResult("SUBAGENT_CHANGED", "Run changed while waiting."));
+						const blocked = members.some(
+							(r) => r.status === "failed" || r.status === "offline" || r.interrupted || r.stopped,
+						);
+						const ready =
+							members.filter((r) => r.status === "idle").length >=
+							(group.waitFor === "any" ? 1 : members.length);
+						if (!blocked && !ready && !timedOut) return;
+						resolve(
+							successResult({
+								reason: blocked ? "blocked" : ready ? "ready" : "timeout",
+								pending: members.filter((r) => r.status === "running").map((r) => r.alias),
+								agents: members.map(resultOf),
+								...estimatedCosts(),
+							}),
+						);
+					};
+					const timer =
+						group.timeout === undefined
+							? undefined
+							: setTimeout(
+									() => {
+										timedOut = true;
+										check();
+									},
+									Math.ceil(group.timeout * 1000),
+								);
+					const cleanup = () => {
+						clearTimeout(timer);
+						changes.delete(check);
+						executionSignal?.removeEventListener("abort", check);
+					};
+					clean = cleanup;
+					changes.add(check);
+					executionSignal?.addEventListener("abort", check, { once: true });
+					check();
+				});
+			} finally {
+				clean?.();
+				for (const v of versions) {
+					const n = waiting.get(v)! - 1;
+					if (n) waiting.set(v, n);
+					else waiting.delete(v);
+				}
+			}
+		}
 		const input = params as { role?: RoleName; status?: SubagentHostStatus; cursor?: string; limit?: number };
-		const records = [...agents.values()];
+		const records = [...agents.values()].filter(visible);
 		let start = 0;
 		if (input.cursor !== undefined) {
 			const index = records.findIndex((record) => record.alias === input.cursor);
@@ -1408,7 +1600,8 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 		const page = filtered.slice(0, limit);
 		const nextCursor = filtered.length > page.length && page.length > 0 ? page[page.length - 1]?.alias : undefined;
 		return successResult({
-			agents: page.map(snapshot),
+			agents: page.map(resultOf),
+			...estimatedCosts(),
 			...(nextCursor === undefined ? {} : { nextCursor }),
 		});
 	}
@@ -1472,6 +1665,7 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 		rec.stopPromise = promise;
 		const clear = () => {
 			if (rec.stopPromise === promise) rec.stopPromise = undefined;
+			changed();
 		};
 		promise.then(clear, clear);
 		return promise;
@@ -1541,7 +1735,7 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 							}
 						}
 					},
-					list: () => [...agents.values()].map(panelSnapshot),
+					list: () => [...agents.values()].map((record) => panelSnapshot(record)),
 					stop: stopAgent,
 				})
 			: undefined;
@@ -1560,6 +1754,7 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 			if (options.host?.onEvent) {
 				eventUnsubscribe = options.host.onEvent((event) => {
 					handleEvent(event);
+					changed();
 					const activity =
 						event.type === "assistant_progress" || event.type === "thinking" || event.type === "tool";
 					commands?.changed(activity ? event.alias : undefined);
@@ -1665,7 +1860,7 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 				createMainTool(
 					"list_agents",
 					"List agents",
-					"List subagent aliases, status, route, payload tokens and last summary (main only, paginated).",
+					'List status, route, usage and results. Wait once with {"aliases":["worker-1"]} only if still needed. Use full=true for retained detail.',
 					listAgentsToolSchema,
 					(input, signal) => listAgents(input, signal),
 				),
@@ -1674,6 +1869,7 @@ export function createSubagentsFeature(options: SubagentsFeatureOptions): Subage
 		async dispose(): Promise<void> {
 			if (disposed) return;
 			disposed = true;
+			changed();
 			stopWatching("");
 			featureContext = undefined;
 			registeredGeneration = undefined;

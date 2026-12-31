@@ -38,7 +38,7 @@ import {
 	denyUnclassified,
 	formatReason,
 } from "./policy.ts";
-import { checkTempRootSecretRisk, probeBwrap } from "./sandbox.ts";
+import { checkTempRootSecretRisk, probeBwrap, scienceCandidates } from "./sandbox.ts";
 import { buildSecretManifest } from "./secrets.ts";
 import { isTrustedPassThroughTool } from "./trusted-tools.ts";
 import type { Config, PolicyContext, PolicyDecision, SecretManifest } from "./types.ts";
@@ -89,6 +89,7 @@ export interface PermissionService {
 	readonly snapshot: PermissionServiceSnapshot;
 	readonly permissions: PermissionPort;
 	readonly sandbox: SandboxPort;
+	readonly bashEnv: NodeJS.ProcessEnv;
 	refresh(): void;
 }
 
@@ -336,7 +337,7 @@ export function createPermissionService(options: PermissionServiceOptions): Perm
 				action: "deny" as const,
 				code: "SANDBOX_LAYOUT",
 				reason: root
-					? `[permission:SANDBOX_LAYOUT] 当前操作不能通过审批扩大写入范围。请使用工作根内的普通路径（不经符号链接） ${root}。Shell 的 /tmp 仅为沙箱临时目录。`
+					? `[permission:SANDBOX_LAYOUT] 当前操作不能通过审批扩大写入范围。请使用工作根内的普通路径（不经符号链接） ${root}。使用 $TMPDIR 做单次命令临时计算。`
 					: "[permission:SANDBOX_LAYOUT] Workflow managed writes are disabled. 此会话未开放直接写入。",
 			});
 			if (!root) return blocked();
@@ -443,6 +444,14 @@ export function createPermissionService(options: PermissionServiceOptions): Perm
 		snapshot,
 		permissions,
 		sandbox,
+		bashEnv: {
+			...scienceCandidates(env),
+			PATH: env.PATH,
+			TERM: env.TERM,
+			LC_ALL: env.LC_ALL,
+			USER: env.USER,
+			LOGNAME: env.LOGNAME,
+		},
 		refresh() {
 			initialize();
 		},

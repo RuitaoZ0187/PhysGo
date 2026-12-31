@@ -1,6 +1,6 @@
 {
 	"name": "@physgo/permission",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"private": true,
 	"type": "module",
 	"description": "Permission policy, approval message helper and bubblewrap sandbox core (headless migration)",
@@ -12,7 +12,7 @@
 		}
 	},
 	"dependencies": {
-		"@physgo/contracts": "0.1.1"
+		"@physgo/contracts": "0.1.2"
 	},
 	"scripts": {
 		"test": "node --test --test-reporter=dot --test-reporter-destination=stdout test/*.test.ts"

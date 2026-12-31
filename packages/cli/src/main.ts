@@ -112,7 +112,9 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 		const resolvedAgentDir = resolve(agentDir);
 		const resolvedHomeDir = resolve(homeDir);
 		const resolvedTmpDir = resolve(tmpDir);
+		const { scienceCandidates } = await import("@physgo/permission");
 		const env: NodeJS.ProcessEnv = {
+			...scienceCandidates(process.env),
 			PATH: process.env.PATH ?? "/usr/bin:/bin",
 			HOME: resolvedHomeDir,
 			TMPDIR: resolvedTmpDir,
@@ -524,7 +526,9 @@ export async function main(argv: readonly string[] = process.argv.slice(2)): Pro
 		const resolvedAgentDir = resolve(agentDir);
 		const resolvedHomeDir = resolve(homeDir);
 		const resolvedTmpDir = resolve(tmpDir);
+		const { scienceCandidates } = await import("@physgo/permission");
 		const env: NodeJS.ProcessEnv = {
+			...scienceCandidates(process.env),
 			PATH: process.env.PATH ?? "/usr/bin:/bin",
 			HOME: resolvedHomeDir,
 			TMPDIR: resolvedTmpDir,

@@ -781,3 +781,35 @@ test("Write, edit and shell allow project records that appear after a session op
 		assert.equal(readFileSync(path, "utf8"), expected);
 	}
 });
+
+test("workflow help is opt-in and keeps detailed contracts behind the existing read tool", async (t) => {
+	const fx = fixture(t);
+	const project = join(fx.cwd, "project");
+	mkdirSync(project);
+	writeFileSync(join(fx.agentDir, "workflow.json"), JSON.stringify({ schemaVersion: 3, projectRoot: project }));
+	const local = await fx.open({ workflow: "local", workflowWriteRoot: fx.work });
+	const definitions = JSON.stringify(
+		local.tools.filter((x) => x.name.startsWith("workflow_")).map((x) => x.parameters),
+	);
+	assert.doesNotMatch(definitions, /maxDispatches/);
+	const help = await local.executeTool("workflow_read", { op: "help", query: "apply" });
+	assert.match(JSON.stringify(help.content), /maxDispatches/);
+	assert.notEqual(help.isError, true);
+	const read = await fx.open({ workflow: "read" });
+	assert.equal((await read.executeTool("workflow_read", { op: "help", query: "apply" })).isError, true);
+	assert.match(
+		JSON.stringify((await read.executeTool("workflow_read", { op: "help", query: "read/audit" })).content),
+		/citation/,
+	);
+});
+
+test("content citation audit needs no project, filesystem or connection", async () => {
+	const { auditCitationsContent } = await import("@physgo/workflow");
+	const result = auditCitationsContent({
+		bibPath: "ref.bib",
+		bibContent: "@article{a, title={Test}, year={2000}, author={A}}",
+		texSources: [{ path: "draft.tex", content: "\\cite{a,missingKey}" }],
+		inlineSources: [],
+	});
+	assert.match(JSON.stringify(result.findings), /missingKey/);
+});

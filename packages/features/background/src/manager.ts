@@ -13,6 +13,7 @@
 import {
 	chmodSync,
 	closeSync,
+	constants as fsConstants,
 	fstatSync,
 	ftruncateSync,
 	lstatSync,
@@ -62,6 +63,7 @@ export interface BackgroundDetachedDescriptor {
 }
 
 export interface BackgroundRunOutcome {
+	scientificFailure?: boolean;
 	text: string;
 	isError?: boolean;
 	exitCode?: number | null;
@@ -138,6 +140,7 @@ export type BackgroundStopReason =
 	| (string & {});
 
 export interface BackgroundJob {
+	scientificFailure?: boolean;
 	/** Process-local ownership. A one-shot CLI must drain jobs adopted from direct Bash before disposal. */
 	handedOff?: true;
 	remoteJobId?: string;
@@ -183,6 +186,19 @@ export interface BackgroundDetachedRecord extends BackgroundStartMeta {
 	reminders?: number;
 	detached?: boolean;
 	reconciledAt?: number;
+}
+
+/** Keep process termination distinct from an advisory diagnostic in the log. */
+export function jobOutcome(job: BackgroundJob): string {
+	if (job.status === "running" || job.status === "stopping") return job.status;
+	if (job.stopReason === "timeout" || job.stopReason === "aborted") return job.stopReason;
+	if (job.status === "killed") return "cancelled";
+	if (job.status === "unknown") return "unknown";
+	if (typeof job.exitCode === "number" && job.exitCode !== 0) return "command-nonzero";
+	if (job.stopReason === "denied") return "denied";
+	if (job.status === "failed") return "tool-error";
+	if (job.scientificFailure) return "scientific-warning";
+	return job.exitCode === 0 ? "exited" : "unknown";
 }
 
 const DEFAULT_REMINDER_MS = 10 * 60_000;
@@ -310,11 +326,13 @@ interface LogTail {
 function readBoundedFileTail(path: string, maxChars: number): LogTail | undefined {
 	try {
 		const st = lstatSync(path);
-		if (st.isSymbolicLink() || !st.isFile()) return undefined;
+		if (st.isSymbolicLink() || !st.isFile() || st.nlink !== 1) return undefined;
 		if (st.size <= 0) return { tail: "", truncated: false };
 		const length = Math.min(st.size, Math.max(1, maxChars));
-		const fd = openSync(path, "r");
+		const fd = openSync(path, fsConstants.O_RDONLY | fsConstants.O_NOFOLLOW | fsConstants.O_NONBLOCK);
 		try {
+			const pinned = fstatSync(fd);
+			if (!pinned.isFile() || pinned.dev !== st.dev || pinned.ino !== st.ino || pinned.nlink !== 1) return;
 			const buffer = Buffer.alloc(length);
 			readSync(fd, buffer, 0, length, st.size - length);
 			return { tail: buffer.toString("utf8"), truncated: st.size > length };
@@ -581,7 +599,6 @@ export class BackgroundManager {
 				job.exitCode = Number.isInteger(result?.exitCode) ? result?.exitCode : null;
 			}
 			this.persist(job);
-			this.changed();
 			if (terminal) this.finishNotification(job);
 		});
 		this.remoteQueries.set(id, check);
@@ -589,6 +606,7 @@ export class BackgroundManager {
 			await check;
 		} finally {
 			this.remoteQueries.delete(id);
+			this.changed();
 		}
 	}
 	public start(
@@ -695,6 +713,14 @@ export class BackgroundManager {
 					return;
 				}
 				try {
+					if (job.status === "stopping" && controller.signal.aborted) {
+						job.status = "killed";
+						job.endedAt = this.now();
+						this.closeLog(id);
+						this.persist(job);
+						this.finishNotification(job);
+						return;
+					}
 					if (job.status !== "running" || controller.signal.aborted) return;
 					const status: BackgroundJobStatus = outcome.isError ? "failed" : "exited";
 					const stopReason = this.deriveStopReason(outcome, status);
@@ -716,6 +742,7 @@ export class BackgroundManager {
 						if (append !== undefined && append.length > 0) this.appendLog(job, append);
 					}
 					job.exitCode = exitCode;
+					if (outcome.scientificFailure) job.scientificFailure = true;
 					if (typeof outcome.fullOutputPath === "string" && outcome.fullOutputPath.length > 0)
 						job.fullOutputPath = outcome.fullOutputPath;
 					job.status = status;
@@ -734,6 +761,14 @@ export class BackgroundManager {
 			},
 			(error) => {
 				try {
+					if (job.status === "stopping" && controller.signal.aborted) {
+						job.status = "killed";
+						job.endedAt = this.now();
+						this.closeLog(id);
+						this.persist(job);
+						this.finishNotification(job);
+						return;
+					}
 					if (job.status !== "running" || controller.signal.aborted) return;
 					const message = error instanceof Error ? error.message : String(error);
 					const now = this.now();
@@ -927,6 +962,61 @@ export class BackgroundManager {
 		return count;
 	}
 
+	/** Only wait on records already resolved for the current owner. Local progress is event driven. */
+	public wait(jobs: BackgroundJob[], mode: "any" | "all", owner: string, signal?: AbortSignal, timeout?: number) {
+		return new Promise<"ready" | "blocked" | "interrupted" | "timeout">((resolve) => {
+			let done = false;
+			let timer: ReturnType<typeof setTimeout> | undefined;
+			let deadline: ReturnType<typeof setTimeout> | undefined;
+			const finish = (reason: "ready" | "blocked" | "interrupted" | "timeout") => {
+				if (done) return;
+				done = true;
+				unsubscribe();
+				clearTimeout(deadline);
+				clearTimeout(timer);
+				signal?.removeEventListener("abort", interrupt);
+				resolve(reason);
+			};
+			const interrupt = () => finish("interrupted");
+			const check = () => {
+				if (!this.active || signal?.aborted || jobs.some((j) => this.get(j.id) !== j || j.ownerSessionId !== owner))
+					return interrupt();
+				if (
+					jobs.some(
+						(j) =>
+							["unknown", "failed", "killed"].includes(j.status) || (j.status === "exited" && j.exitCode !== 0),
+					)
+				)
+					return finish("blocked");
+				if (jobs.filter((j) => j.status === "exited").length >= (mode === "any" ? 1 : jobs.length)) finish("ready");
+			};
+			const unsubscribe = this.subscribe(check);
+			signal?.addEventListener("abort", interrupt, { once: true });
+			let delay = 1000;
+			if (timeout !== undefined)
+				deadline = setTimeout(
+					() => {
+						check();
+						if (!done) finish("timeout");
+					},
+					Math.ceil(timeout * 1000),
+				);
+			const remote = jobs.filter((j) => j.remoteJobId);
+			const reconcile = async () => {
+				if (done) return;
+				await Promise.all(remote.map((j) => this.refreshRemote(j.id, owner)));
+				check();
+				if (!done) {
+					timer = setTimeout(reconcile, delay);
+					delay = Math.min(30000, delay * 2);
+				}
+			};
+			if (this.isReadOnly() && jobs.some((j) => ["running", "stopping"].includes(j.status))) finish("blocked");
+			else if (signal?.aborted || !this.active || !remote.length) check();
+			else void reconcile().catch(() => finish("blocked"));
+		});
+	}
+
 	public subscribe(listener: () => void): () => void {
 		if (this.active) this.observers.add(listener);
 		return () => {
@@ -958,7 +1048,7 @@ export class BackgroundManager {
 					const reason =
 						job.stopReason ?? (job.status === "running" || job.status === "stopping" ? "none" : "unknown");
 					const remote = job.remoteJobId ? ", remoteJobId: " + job.remoteJobId : "";
-					const log = job.logPath ? `, log: ${job.logPath}` : "";
+					const log = job.logPath ? ", log via action=log" : "";
 					return `${job.id}${job.name ? ` (${job.name})` : ""} [${job.status}${code}, ${elapsed}, stopReason: ${reason}] ${job.command} (lastOutputAt ${new Date(job.lastOutputAt).toISOString()}${remote}${log})`;
 				})
 				.join("\n");
@@ -983,7 +1073,9 @@ export class BackgroundManager {
 			...(job.cwd !== undefined ? [`cwd: ${job.cwd}`] : []),
 			...(job.pid !== undefined ? [`pid: ${job.pid}`] : []),
 			...(job.detached === true ? ["detached: true"] : []),
-			...(job.logPath !== undefined ? [`logPath: ${job.logPath}`] : []),
+			...(job.logPath !== undefined
+				? ["logPath: " + job.logPath + " (host metadata only; use background action=log id=" + job.id + ")"]
+				: []),
 			...(job.resultPath !== undefined ? [`resultPath: ${job.resultPath}`] : []),
 			...(job.reconciledAt !== undefined ? [`reconciledAt: ${new Date(job.reconciledAt).toISOString()}`] : []),
 		];
@@ -1010,6 +1102,15 @@ export class BackgroundManager {
 		if (job.status !== "running") return `${job.id} is not running (status: ${job.status}).`;
 		const controller = this.controllers.get(id);
 		if (controller !== undefined) {
+			if (job.pid !== undefined) {
+				job.status = "stopping";
+				job.stopReason = "user-stop";
+				this.clearReminder(id);
+				this.persist(job);
+				controller.abort();
+				this.changed();
+				return "Stop requested for " + id + "; use wait to confirm exit.";
+			}
 			job.status = "killed";
 			job.stopReason = "user-stop";
 			job.endedAt = this.now();
@@ -1109,9 +1210,9 @@ export class BackgroundManager {
 			// Only process-bound attached jobs are stopped on shutdown; detached
 			// records must outlive the launching terminal.
 			if (job.status === "running" && this.controllers.has(job.id)) {
-				job.status = "killed";
+				job.status = job.pid === undefined ? "killed" : "stopping";
 				job.stopReason = "aborted";
-				job.endedAt = now;
+				if (job.status === "killed") job.endedAt = now;
 				this.closeLog(job.id);
 				this.persist(job);
 			}
@@ -1414,6 +1515,7 @@ export class BackgroundManager {
 				jobId: job.id,
 				...(job.remoteJobId ? { remoteJobId: job.remoteJobId } : {}),
 				reason: "finished",
+				outcome: jobOutcome(job),
 				status: job.status,
 				exitCode: job.exitCode ?? null,
 				stopReason,
@@ -1669,6 +1771,7 @@ export class BackgroundManager {
 		if (record.exitCode === null || (typeof record.exitCode === "number" && Number.isSafeInteger(record.exitCode))) {
 			job.exitCode = record.exitCode as number | null;
 		}
+		if (record.scientificFailure === true) job.scientificFailure = true;
 		const stopReason = normalizeStopReason(record.stopReason);
 		if (stopReason !== undefined) job.stopReason = stopReason;
 		if (typeof record.ownerSessionId === "string") job.ownerSessionId = record.ownerSessionId;
@@ -1687,6 +1790,12 @@ export class BackgroundManager {
 			job.reconciledAt = record.reconciledAt;
 		}
 		return job;
+	}
+
+	public retainedLog(id: string, owner: string): string | undefined {
+		const job = this.jobs.get(id);
+		if (!job || job.ownerSessionId !== owner) return;
+		return (job.logPath && readBoundedFileTail(job.logPath, this.maxLogBytes)?.tail) || job.output;
 	}
 
 	private refreshFromLog(job: BackgroundJob): string {
@@ -1727,6 +1836,7 @@ export class BackgroundManager {
 			endedAt: job.endedAt ?? null,
 			exitCode: job.exitCode ?? null,
 			stopReason: job.stopReason ?? null,
+			...(job.scientificFailure ? { scientificFailure: true } : {}),
 			ownerSessionId: job.ownerSessionId ?? null,
 			branchLeafId: job.branchLeafId === undefined ? null : job.branchLeafId,
 			cwd: job.cwd ?? null,

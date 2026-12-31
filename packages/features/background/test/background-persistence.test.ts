@@ -178,6 +178,7 @@ test("persistence writes 0600 records/0700 dir, streams output to log, loads his
 	assert.equal(logText.match(/alpha/g)?.length, 1, "final outcome must not duplicate streamed log lines");
 	assert.equal(logText.match(/beta/g)?.length, 1);
 	assert.equal(messages[0]?.details.reason, "finished");
+	assert.equal(messages[0]?.details.outcome, "exited");
 	assert.equal(messages[0]?.details.wake, false);
 	assert.equal(messages[0]?.details.ownerSessionId, "s-a");
 	assert.equal(messages[0]?.details.branchLeafId, "leaf-1");

@@ -65,7 +65,7 @@ export async function runManagedBash(
 			prefix;
 		const job = manager.start(
 			command,
-			undefined,
+			budget?.name,
 			(_command, stream) => {
 				const cancel = () => controller.abort();
 				if (stream.signal.aborted) cancel();
@@ -81,7 +81,7 @@ export async function runManagedBash(
 			content: [
 				{
 					type: "text",
-					text: `Running as background job ${job.id} (pid ${first}). Do not resubmit. Continue other work. Use background action=status or action=kill id=${job.id}.${output ? "\nOutput so far:\n" + output : ""}`,
+					text: `Running as background job ${job.id} (pid ${first}). Do not resubmit. Continue other work. When blocked use background {"action":"wait","id":"${job.id}"}. Omit timeout to await completion. Diagnose via action=status or action=kill id=${job.id}.${output ? "\nOutput so far:\n" + output : ""}`,
 				},
 			],
 			details: {

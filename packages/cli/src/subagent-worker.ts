@@ -23,7 +23,7 @@ import type {
 	ToolApprovalRequest,
 	ToolApprovalResult,
 } from "@physgo/contracts";
-import { canonicalize, createPermissionService } from "@physgo/permission";
+import { canonicalize, createPermissionService, scienceCandidates } from "@physgo/permission";
 import { pauseForHumanInput, projectForkMessages, redactRuntimeErrorText } from "@physgo/runtime";
 import type {
 	AgentThinkingObservation,
@@ -377,19 +377,46 @@ export async function createWorkerRuntime(
 	let current: AgentSession | undefined;
 	// Only a confirmed legacy run-plan reservation carries this host-checked
 	// label. Ordinary evidence tasks and Save Work retain their inherited tools.
+	const blind = request.blind;
+	if (
+		blind &&
+		(resumed ||
+			request.persistSession ||
+			request.contextMode !== "clean" ||
+			request.label ||
+			request.role === "discuss" ||
+			request.role === "codex" ||
+			request.workerRuntime?.workflow === "read")
+	)
+		throw Error("Blind review requires a fresh local writable worker.");
 	const managedEvidence = request.label?.startsWith("run-plan:") === true;
-	const runtimeConfig = managedEvidence
+	const runtimeConfig: SubagentHostStartRequest["workerRuntime"] = blind
 		? {
 				...request.workerRuntime,
-				workflow: "read" as const,
-				includeSessionHistorySearch: false,
-				includeWebResearch: false,
-				includeTodo: false,
-				includeAskUser: false,
+				workflow: undefined,
+				workflowWriteRoot: undefined,
 				includeBackground: false,
+				includeWebResearch: false,
+				includeSessionHistorySearch: false,
+				includeAskUser: false,
+				includeTodo: false,
+				includeGoal: false,
+				includeCompaction: false,
+				skillsEnabled: false,
 				managedMcp: false,
 			}
-		: request.workerRuntime;
+		: managedEvidence
+			? {
+					...request.workerRuntime,
+					workflow: "read" as const,
+					includeSessionHistorySearch: false,
+					includeWebResearch: false,
+					includeTodo: false,
+					includeAskUser: false,
+					includeBackground: false,
+					managedMcp: false,
+				}
+			: request.workerRuntime;
 	// "discuss" remains the wire and checkpoint key. Interactive Chat selects
 	// tools like a primary session, independently of delegated task roles.
 	const chat = request.role === "discuss";
@@ -426,6 +453,8 @@ export async function createWorkerRuntime(
 		homeDir: home,
 		tmpDir: tmp,
 		env: {
+			...scienceCandidates(process.env),
+			PATH: process.env.PATH,
 			HOME: home,
 			TMPDIR: tmp,
 			...(typeof process.env.PHYSGO_DISPLAY_HOME === "string"
@@ -448,9 +477,10 @@ export async function createWorkerRuntime(
 		},
 		includeWebResearch: runtimeConfig?.includeWebResearch !== false,
 		includeSessionHistorySearch: runtimeConfig?.includeSessionHistorySearch !== false,
-		includeSubagents: !chat,
+		includeSubagents: !chat && !blind,
+		...(blind ? { blindMaterials: { ...blind, base: request.workerRuntime?.workflowWriteRoot ?? workspace } } : {}),
 		skillsEnabled: runtimeConfig?.skillsEnabled ?? true,
-		workspaceContextFiles: process.env.PHYSGO_NO_CONTEXT_FILES !== "1",
+		workspaceContextFiles: !blind && process.env.PHYSGO_NO_CONTEXT_FILES !== "1",
 		...(runtimeConfig?.builtinSkillPaths?.length ? { builtinSkillPaths: [...runtimeConfig.builtinSkillPaths] } : {}),
 		...(runtimeConfig?.workflow === undefined ? {} : { workflow: runtimeConfig.workflow }),
 		...(runtimeConfig?.workflowWriteRoot === undefined ? {} : { workflowWriteRoot: runtimeConfig.workflowWriteRoot }),
@@ -854,6 +884,7 @@ async function main(options: SubagentWorkerOptions): Promise<void> {
 			tmpDir,
 			env: process.env,
 			ordinaryWorkspace: true,
+			privateWorkflowTmp: true,
 			hiddenRoots: [installation, ...(dataRoot ? [dataRoot] : [])],
 		}).permissions;
 		return localPermission;
@@ -945,9 +976,13 @@ async function main(options: SubagentWorkerOptions): Promise<void> {
 					: terminal === "completed"
 						? outcome?.(summary ?? "")
 						: undefined;
+			const cost =
+				runtimeHost && status !== "running" ? sessions.get(runtimeHost)?.getSessionStats().cost : undefined;
 			emit({
 				type: "status",
 				status,
+				...(cost === undefined ? {} : { cost }),
+				...(runtimeHost?.runtime?.activeToolNames ? { tools: runtimeHost.runtime.activeToolNames } : {}),
 				terminal,
 				outcome: result,
 				discussionText: organizing ? undefined : longer,
@@ -1222,6 +1257,7 @@ async function main(options: SubagentWorkerOptions): Promise<void> {
 			const ok =
 				!!kernel &&
 				!!startRequest &&
+				!startRequest.blind &&
 				controller.canSuspend() &&
 				saveCheckpoint(3, startRequest, kernel.sessionManager);
 			emit({ type: "checkpoint", id: message.id, ok });

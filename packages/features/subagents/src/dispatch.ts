@@ -23,6 +23,21 @@ export const subagentToolSchema = Type.Object({
 	label: Type.Optional(Type.String({ description: "Short sidebar label." })),
 	model: Type.Optional(Type.String({ description: "Codex only; model id in allowed range." })),
 	reasoning_effort: Type.Optional(Type.Union(EFFORTS.map((e) => Type.Literal(e)))),
+	reuse: Type.Optional(
+		Type.Boolean({ description: "Allow matching idle follow-up. Unlabelled clean starts fresh by default." }),
+	),
+	blind: Type.Optional(
+		Type.Object(
+			{
+				directory: Type.String({
+					description:
+						"New dedicated blind-* directory directly in writable root. Stage only listed original files and conventions. Use workspace-relative paths.",
+				}),
+				files: Type.Array(Type.String(), { minItems: 1 }),
+			},
+			{ additionalProperties: false },
+		),
+	),
 	new_agent_reason: Type.Optional(Type.String({ description: "Reason to spawn new despite idle same-role agents." })),
 });
 
@@ -33,6 +48,18 @@ export const sendMessageToolSchema = Type.Object({
 });
 
 export const listAgentsToolSchema = Type.Object({
+	timeout: Type.Optional(
+		Type.Number({
+			exclusiveMinimum: 0,
+			maximum: 2147483,
+			description: "With aliases: seconds to wait. Leaves agents running.",
+		}),
+	),
+	full: Type.Optional(Type.Boolean({ description: "Retrieve complete available results even if delivered." })),
+	aliases: Type.Optional(
+		Type.Array(Type.String(), { minItems: 1, description: "Suspend until named agents settle, without polling." }),
+	),
+	waitFor: Type.Optional(Type.Union([Type.Literal("any"), Type.Literal("all")])),
 	role: Type.Optional(Type.Union(ALL_ROLES.map((r) => Type.Literal(r)))),
 	status: Type.Optional(Type.Union(["running", "idle", "offline", "failed"].map((s) => Type.Literal(s)))),
 	cursor: Type.Optional(Type.String()),
@@ -55,9 +82,9 @@ function toolResult(payload: any) {
 export const subagentPrompt = {
 	promptSnippet: "subagent: dispatch one background leaf agent",
 	promptGuidelines: [
-		"Keep critical work local. Delegate bounded, independent tasks. Reuse idle agents of the same role or explain why.",
+		"Keep critical work local. Prefer available managed jobs for computation. Delegate bounded, independent judgments only when authorized and worth the added cost. Use send_message for same-task followup and list_agents aliases to wait when blocked.",
 		"Choose context per task. Prefer clean, brief for minimal background, fork only if every completed turn is needed. Cite exact files/lines for codex.",
-		"Start independent tasks together, avoid overlapping writes, continue working and verify returned evidence.",
+		"Start independent tasks together, avoid overlapping writes, continue working and verify returned evidence. Clean context does not isolate files. For blind checks use clean with blind materials only or disclose the limitation.",
 	],
 };
 

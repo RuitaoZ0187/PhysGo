@@ -110,11 +110,24 @@ function backgroundManagerOf(host: RuntimeHost): BackgroundManager {
 	return feature.manager;
 }
 
-async function createFauxModel(fx: Fixture, responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0]) {
+async function createFauxModel(
+	fx: Fixture,
+	responses: Parameters<ReturnType<typeof fauxProvider>["setResponses"]>[0],
+	vision = false,
+) {
 	const authDir = join(fx.root, "auth");
 	mkdirSync(authDir, { recursive: true });
 	writeFileSync(join(authDir, "auth.json"), JSON.stringify({ faux: { type: "api_key", key: "faux-key" } }));
-	const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000, maxTokens: 4096 }] });
+	const faux = fauxProvider({
+		models: [
+			{
+				id: "test",
+				contextWindow: 128000,
+				maxTokens: 4096,
+				...(vision ? { input: ["text" as const, "image" as const] } : {}),
+			},
+		],
+	});
 	const modelRuntime = await ModelRuntime.create({
 		authPath: join(authDir, "auth.json"),
 		modelsPath: null,
@@ -2149,4 +2162,790 @@ test("Direct Bash retains large logs once, isolates ownership and honours host c
 	assert.equal(log, "head\n" + "0".repeat(20000) + "tail\n");
 	assert.equal(readFileSync(job.fullOutputPath!, "utf8"), log);
 	assert.equal(existsSync(join(fx.cwd, "unexpected")), false);
+});
+
+test("A11 scientific Bash uses one filtered environment for foreground, concurrent jobs and handoff", async (t) => {
+	const fx = makeFixture(t);
+	const site = join(fx.root, "selected packages");
+	const prefix = join(fx.root, "venv");
+	mkdirSync(site);
+	mkdirSync(join(prefix, "bin"), { recursive: true });
+	writeFileSync(join(site, "sample_physics.py"), "value = 42\n");
+	writeFileSync(join(prefix, "bin", "selected"), "#!/bin/sh\necho selected\n", { mode: 0o755 });
+	const host = await createRuntimeHost({
+		...fx.hostOptions,
+		env: {
+			...fx.hostOptions.env,
+			VIRTUAL_ENV: prefix,
+			CONDA_PREFIX: fx.agentDir,
+			PYTHONPATH: [".", "", "/proc", fx.cwd, site, site, fx.agentDir].join(":"),
+			OMP_NUM_THREADS: "2",
+			MKL_NUM_THREADS: "1",
+			OPENBLAS_NUM_THREADS: "3",
+			NUMEXPR_NUM_THREADS: "-5",
+			MPLBACKEND: "Agg",
+			PYTHONNOUSERSITE: "1",
+			LD_PRELOAD: "forbidden",
+			BASH_ENV: "forbidden",
+			API_KEY: "forbidden",
+		},
+		productTools: true,
+		includeSubagents: false,
+		includeWebResearch: false,
+	});
+	t.after(() => host.dispose());
+	const command = [
+		"set -e",
+		"selected",
+		'touch "$TMPDIR/probe"',
+		'python3 -c \'import os, sample_physics; print(sample_physics.value, os.getenv("PYTHONPATH"), os.getenv("VIRTUAL_ENV"))\'',
+		'echo "$OMP_NUM_THREADS $MKL_NUM_THREADS $OPENBLAS_NUM_THREADS $MPLBACKEND $PYTHONNOUSERSITE"',
+		'test -z "$CONDA_PREFIX$LD_PRELOAD$BASH_ENV$API_KEY$NUMEXPR_NUM_THREADS"',
+	].join("\n");
+	const expected = "selected\n42 " + site + " " + prefix + "\n2 1 3 Agg 1\n";
+	const foreground = await host.runtime.executeTool("bash", { command, foreground: true });
+	assert.equal(foreground.content[0].text, "exit=0\n" + expected);
+	const manager = backgroundManagerOf(host);
+	const start = await host.runtime.executeTool("background", {
+		action: "run",
+		command: command + "\necho convergence=failed",
+	});
+	const first = (start.details as { jobId: string }).jobId;
+	const transfer = await host.runtime.executeTool("bash", {
+		command: "echo once >> launches; sleep 1.1\n" + command + "\nexit 7",
+	});
+	const second = (transfer.details as { jobId: string }).jobId;
+	for (const id of [first, second]) {
+		assert.ok(id);
+		await waitFor("job completion", () => manager.get(id)?.endedAt);
+		const status = await host.runtime.executeTool("background", { action: "status", id });
+		assert.ok(status.content[0].text?.includes(expected.trimEnd()), JSON.stringify(status));
+		assert.equal((status.details as { exitCode: number }).exitCode, id === first ? 0 : 7);
+		assert.equal(
+			(status.details as { outcome: string }).outcome,
+			id === first ? "scientific-warning" : "command-nonzero",
+		);
+	}
+	assert.equal(readFileSync(join(fx.cwd, "launches"), "utf8"), "once\n");
+});
+
+for (const mode of ["json", "text"] as const)
+	test("print dependency waits without polling, delivers once and feeds a second tool " + mode, async (t) => {
+		const { runManagedPrint } = await import("../src/startup.ts");
+		const fx = makeFixture(t);
+		const { modelRuntime, model } = await createFauxModel(fx, [
+			fauxAssistantMessage(
+				[
+					fauxToolCall(
+						"background",
+						{ action: "run", command: "sleep 0.3; echo RESULT_$((6*7))" },
+						{ id: "launch" },
+					),
+				],
+				{ stopReason: "toolUse" },
+			),
+			fauxAssistantMessage([fauxToolCall("background", { action: "wait", id: "job1" }, { id: "dependency" })], {
+				stopReason: "toolUse",
+			}),
+			(ctx) => {
+				const results = ctx.messages.filter((m) => m.role === "toolResult" && m.toolCallId === "dependency");
+				const ok = results.length === 1 && JSON.stringify(results[0].content).includes("RESULT_42");
+				return fauxAssistantMessage(
+					[
+						fauxToolCall(
+							"bash",
+							{ command: ok ? "echo 42 > consumed" : "echo missing > consumed" },
+							{ id: "use" },
+						),
+					],
+					{ stopReason: "toolUse" },
+				);
+			},
+			fauxAssistantMessage("delivered"),
+		]);
+		let kernel!: AgentSession;
+		const host = await createRuntimeHost({
+			...fx.hostOptions,
+			productTools: true,
+			includeWebResearch: false,
+			includeSubagents: false,
+			session: { modelRuntime, model, thinkingLevel: "off", tools: ["bash", "background"] },
+			onSessionReady: (s) => {
+				kernel = s;
+			},
+		});
+		t.after(() => host.dispose());
+		let requests = 0;
+		kernel.subscribe((event) => {
+			if (event.type === "turn_start") requests++;
+		});
+		const out: string[] = [];
+		const stdout = t.mock.method(process.stdout, "write", (s: string, cb?: () => void) => {
+			out.push(String(s));
+			cb?.();
+			return true;
+		});
+		try {
+			assert.equal(
+				await runManagedPrint(host, kernel, () => host.dispose(), {
+					mode,
+					messages: [],
+					initialMessage: "compute",
+				}),
+				0,
+			);
+		} finally {
+			stdout.mock.restore();
+		}
+		assert.equal(readFileSync(join(fx.cwd, "consumed"), "utf8").trim(), "42");
+		assert.equal(requests, 4);
+		if (mode === "json")
+			assert.equal(
+				out
+					.join("")
+					.trim()
+					.split("\n")
+					.map((l) => JSON.parse(l))
+					.filter((e) => e.type === "background_job").length,
+				1,
+			);
+	});
+
+test("overlapped work receives one passive observation on the existing model request", async (t) => {
+	const fx = makeFixture(t);
+	let observed = "";
+	const { modelRuntime, model } = await createFauxModel(fx, [
+		fauxAssistantMessage(
+			[fauxToolCall("background", { action: "run", command: "sleep .1; echo PASSIVE_$((6*7))" }, { id: "launch" })],
+			{ stopReason: "toolUse" },
+		),
+		fauxAssistantMessage([fauxToolCall("bash", { command: "sleep .5; echo independent" }, { id: "other" })], {
+			stopReason: "toolUse",
+		}),
+		(ctx) => {
+			observed = JSON.stringify(ctx.messages);
+			return fauxAssistantMessage("done");
+		},
+	]);
+	const host = await createRuntimeHost({
+		...fx.hostOptions,
+		productTools: true,
+		includeWebResearch: false,
+		includeSubagents: false,
+		session: { modelRuntime, model, thinkingLevel: "off", tools: ["bash", "background"] },
+	});
+	t.after(() => host.dispose());
+	await host.runtime.session.prompt("compute", { origin: "system" });
+	assert.equal(observed.split("PASSIVE_42").length - 1, 1, observed.slice(-1200));
+});
+test("steering leaves the running job intact and breaks a dependency wait", async (t) => {
+	const fx = makeFixture(t);
+	let observed = "";
+	const { modelRuntime, model } = await createFauxModel(fx, [
+		fauxAssistantMessage(
+			[fauxToolCall("background", { action: "run", command: "echo started; sleep 8" }, { id: "launch" })],
+			{ stopReason: "toolUse" },
+		),
+		fauxAssistantMessage([fauxToolCall("background", { action: "wait", id: "job1" }, { id: "waiting" })], {
+			stopReason: "toolUse",
+		}),
+		(ctx) => {
+			observed = JSON.stringify(ctx.messages);
+			return fauxAssistantMessage("redirected");
+		},
+	]);
+	let kernel!: AgentSession;
+	const host = await createRuntimeHost({
+		...fx.hostOptions,
+		productTools: true,
+		includeWebResearch: false,
+		includeSubagents: false,
+		session: { modelRuntime, model, thinkingLevel: "off", tools: ["bash", "background"] },
+		onSessionReady: (s) => {
+			kernel = s;
+		},
+	});
+	t.after(() => host.dispose());
+	let waiting = false;
+	kernel.subscribe((event) => {
+		if (event.type === "tool_execution_start" && event.toolCallId === "waiting") waiting = true;
+	});
+	const active = host.runtime.session.prompt("compute", { origin: "direct-human" });
+	await waitFor("wait tool", () => waiting);
+	await delay(70);
+	assert.equal(await host.runtime.trySteer("CHANGE_DIRECTION", new AbortController().signal), true);
+	await active;
+	assert.match(observed, /CHANGE_DIRECTION/);
+	assert.match(observed, /Wait interrupted/);
+	assert.equal(backgroundManagerOf(host).get("job1")?.status, "running");
+});
+test("C2 synthetic status loop, command chain and partial recovery", async (t) => {
+	const fx = makeFixture(t);
+	const host = await createRuntimeHost({
+		...fx.hostOptions,
+		productTools: true,
+		includeSubagents: false,
+		includeWebResearch: false,
+	});
+	t.after(() => host.dispose());
+	const manager = backgroundManagerOf(host);
+	const bg = (input: unknown) => host.runtime.executeTool("background", input);
+	const chain = { name: "trial", command: "python3 -c 'assert False'; echo end" };
+	const advisory = await host.runtime.executeTool("bash", chain);
+	assert.match(JSON.stringify(advisory), /earlier step failure/);
+	assert.equal((advisory.details as { exitCode: number }).exitCode, 0);
+	const strict = await host.runtime.executeTool("bash", { ...chain, strict: true });
+	assert.equal((strict.details as { outcome: string }).outcome, "command-nonzero");
+	const params = { action: "run", command: "echo cached > checkpoint; echo phase; sleep .6; echo finished" };
+	const { jobId: id } = (await bg(params)).details as { jobId: string };
+	await waitFor("phase", () => manager.get(id)?.output.includes("phase"));
+	assert.equal(((await bg(params)).details as { reused: boolean }).reused, true);
+	let unchanged = 0,
+		cursor: string | undefined;
+	for (let i = 0; i < 9; i++) {
+		const r = await bg({ action: "status", brief: true, id, cursor });
+		assert.equal((r.details as { status: string }).status, "running");
+		cursor = (r.details as { cursor: string }).cursor;
+		if (JSON.stringify(r.content).includes("unchanged")) unchanged++;
+	}
+	assert.equal(unchanged, 8);
+	const waited = await bg({ action: "wait", id });
+	assert.match(JSON.stringify(waited.content), /finished/);
+	const final = await bg({ action: "status", id });
+	assert.match(JSON.stringify(final.content), /finished/);
+	assert.match(JSON.stringify((await bg({ action: "log", id })).content), /phase/);
+	const timeout = (await bg({ action: "run", command: "echo stage2; (sleep 1; touch leaked) & wait", timeout: 0.2 }))
+		.details as { jobId: string };
+	const receipt = await bg({ action: "wait", id: timeout.jobId });
+	assert.match(JSON.stringify(receipt), /timeout/);
+	assert.match(JSON.stringify((await bg({ action: "log", id: timeout.jobId })).content), /stage2/);
+	const repair = await host.runtime.executeTool("bash", { command: "cat checkpoint > recovered" });
+	assert.equal((repair.details as { exitCode: number }).exitCode, 0);
+	assert.equal(readFileSync(join(fx.cwd, "recovered"), "utf8"), "cached\n");
+	const killed = (await bg({ action: "run", command: "echo alive; sleep 2; touch leaked" })).details as {
+		jobId: string;
+	};
+	await waitFor("started", () => manager.get(killed.jobId)?.output.includes("alive"));
+	await bg({ action: "kill", id: killed.jobId });
+	await bg({ action: "wait", id: killed.jobId });
+	assert.equal(manager.get(killed.jobId)?.status, "killed");
+	const pid = manager.get(killed.jobId)?.pid;
+	assert.ok(pid);
+	assert.throws(() => process.kill(pid, 0), { code: "ESRCH" });
+	await delay(900);
+	assert.equal(existsSync(join(fx.cwd, "leaked")), false);
+});
+
+test("history projection keeps image evidence, raw records and paired calls intact", async (t) => {
+	const fx = makeFixture(t);
+	let kernel!: AgentSession;
+	const host = await createRuntimeHost({
+		...fx.hostOptions,
+		productTools: true,
+		includeSubagents: false,
+		includeWebResearch: false,
+		onSessionReady: (s) => {
+			kernel = s;
+		},
+	});
+	t.after(() => host.dispose());
+	const img = { type: "image" as const, data: "eA==", mimeType: "image/png" };
+	const first = fauxAssistantMessage([fauxToolCall("read", { path: "a.png" }, { id: "a" })], {
+		stopReason: "toolUse",
+	});
+	const second = fauxAssistantMessage([fauxToolCall("read", { path: "b.png" }, { id: "b" })], {
+		stopReason: "toolUse",
+	});
+	const result = (toolCallId: string) => ({
+		role: "toolResult" as const,
+		toolCallId,
+		toolName: "read",
+		content: [img],
+		isError: false,
+		timestamp: 1,
+	});
+	const raw = [{ role: "user" as const, content: [img], timestamp: 0 }, first, result("a"), second, result("b")];
+	const before = JSON.stringify(raw);
+	const projected = await kernel.agent.transformContext!(raw);
+	assert.equal(JSON.stringify(raw), before);
+	assert.deepEqual(
+		projected.map((m) => m.role),
+		raw.map((m) => m.role),
+	);
+	assert.deepEqual(projected[0], raw[0]);
+	assert.deepEqual(projected[1], first);
+	assert.match(JSON.stringify(projected[2]), /Identical image retained at tool call b/);
+	assert.deepEqual(projected[3], second);
+	assert.deepEqual(projected[4], raw[4]);
+});
+
+for (const [mode, late, malformed] of [
+	["json", true, false],
+	["text", false, false],
+	["interactive", true, true],
+] as const) {
+	test("receipt timing " + mode + " late=" + late, async (t) => {
+		const fx = makeFixture(t);
+		const { runManagedPrint } = await import("../src/startup.ts");
+		const calls: [string, Parameters<typeof fauxToolCall>[1]][] = [];
+		const busy = () => {
+			if (late) calls.push(["bash", { command: "sleep .35; echo independent", foreground: true }]);
+		};
+		calls.push(["background", { action: "run", command: "sleep .12; echo JVAL_$((17*11))" }]);
+		busy();
+		calls.push(
+			["background", { action: "wait", id: "job1" }],
+			["background", { action: "wait", id: "job1" }],
+			["subagent", { role: "worker", task: "independent", task_mode: "evidence", context_mode: "clean" }],
+		);
+		busy();
+		calls.push(
+			["list_agents", { aliases: ["worker-1"] }],
+			["list_agents", { aliases: ["worker-1"] }],
+			["bash", { command: "echo end" }],
+		);
+		const fresh: string[] = [];
+		const payloads: string[] = [];
+		const { modelRuntime, model } = await createFauxModel(
+			fx,
+			Array.from({ length: calls.length + 1 }, (_, i) => (ctx) => {
+				const last = ctx.messages.filter((m) => m.role === "toolResult").at(-1);
+				fresh.push(JSON.stringify(last?.content ?? []));
+				payloads.push(JSON.stringify(ctx.messages));
+				const next = calls[i];
+				return next
+					? fauxAssistantMessage([fauxToolCall(next[0], next[1], { id: "test" + i })], { stopReason: "toolUse" })
+					: fauxAssistantMessage("done");
+			}),
+		);
+		let kernel!: AgentSession;
+		let emit = (e: SubagentHostEvent) => {
+			void e;
+		};
+		const host = await createRuntimeHost({
+			...fx.hostOptions,
+			productTools: true,
+			includeWebResearch: false,
+			session: {
+				modelRuntime,
+				model,
+				thinkingLevel: "off",
+				tools: ["bash", "background", "subagent", "list_agents"],
+			},
+			onSessionReady: (s) => {
+				kernel = s;
+			},
+			subagentsFeatureOptions: { config: defaultConfig() },
+			subagentHost: {
+				onEvent(fn) {
+					emit = fn;
+					return () => {};
+				},
+				async spawn(req) {
+					const summary = malformed
+						? "bad envelope CVAL_247"
+						: JSON.stringify({
+								physgo_return: {
+									status: "completed",
+									task_mode: "evidence",
+									verdict: "pass",
+									summary: "CVAL_247",
+									evidence: ["source:1 measured 247"],
+									discrepancies: [],
+								},
+							});
+					const event: SubagentHostEvent = {
+						type: "status",
+						alias: req.alias,
+						status: "idle",
+						terminal: "completed",
+						summary,
+						outcome: { hostStatus: "completed", verdict: malformed ? "unverified" : "pass", summary: "CVAL_247" },
+					};
+					setTimeout(() => {
+						emit(event);
+						emit(event);
+					}, 100);
+					return { alias: req.alias, async send() {}, async stop() {} };
+				},
+			},
+		});
+		t.after(() => host.dispose());
+		if (mode === "interactive") await host.runtime.session.prompt("compute", { origin: "direct-human" });
+		else {
+			const stdout = t.mock.method(process.stdout, "write", (_s: string, cb?: () => void) => {
+				cb?.();
+				return true;
+			});
+			try {
+				assert.equal(
+					await runManagedPrint(host, kernel, () => host.dispose(), {
+						mode,
+						messages: [],
+						initialMessage: "compute",
+					}),
+					0,
+				);
+			} finally {
+				stdout.mock.restore();
+			}
+		}
+		const count = (marker: string) => fresh.join("").split(marker).length - 1;
+		t.diagnostic(JSON.stringify({ mode, requests: fresh.length, job: count("JVAL_187"), child: count("CVAL_247") }));
+		assert.equal(fresh.length, calls.length + 1);
+		for (const marker of ["JVAL_187", "CVAL_247"]) assert.equal(count(marker), 1, JSON.stringify(fresh).slice(-3200));
+		assert.ok(count("alreadyDelivered") >= 2);
+		for (const marker of ["JVAL_187", "CVAL_247"]) {
+			assert.equal(
+				payloads.at(-1)!.split(marker).length - 1,
+				1,
+				marker +
+					" " +
+					payloads
+						.at(-1)!
+						.split(marker)
+						.map((s) => s.slice(-80))
+						.join(" | "),
+			);
+			for (const body of payloads) assert.ok(body.split(marker).length <= 2);
+		}
+	});
+}
+test("soft timeout only bounds waiting, preserving completed and pending ids", async (t) => {
+	const fx = makeFixture(t);
+	const host = await createRuntimeHost({
+		...fx.hostOptions,
+		productTools: true,
+		includeWebResearch: false,
+		includeSubagents: false,
+	});
+	t.after(() => host.dispose());
+	const bg = (args: unknown) => host.runtime.executeTool("background", args);
+	await bg({ action: "run", command: "echo done" });
+	await bg({ action: "run", command: "echo once >> launches; sleep .55; echo saved > product" });
+	await waitFor("first", () => backgroundManagerOf(host).get("job1")?.endedAt);
+	const ids = ["job1", "job2"];
+	const pending = await bg({ action: "wait", ids, timeout: 0.04 });
+	for (const timeout of [20, 30, 60, 120, 600]) {
+		const complete = await bg({ action: "wait", id: "job1", timeout });
+		assert.equal((complete.details as { reason: string }).reason, "ready");
+	}
+	for (const timeout of [0, -1, "30", Number.POSITIVE_INFINITY])
+		assert.equal((await bg({ action: "wait", id: "job1", timeout })).isError, true);
+	assert.equal((await bg({ action: "status", id: "job1", ids })).isError, true);
+	assert.equal((pending.details as { reason: string }).reason, "timeout", JSON.stringify(pending));
+	assert.match(JSON.stringify(pending.content), /job2 running/);
+	assert.match(JSON.stringify(pending.content), /job1 exited/);
+	const batch = await bg({ action: "status", ids });
+	assert.notEqual(batch.isError, true);
+	assert.match(JSON.stringify(batch.content), /job2/);
+	assert.equal(((await bg({ action: "wait", ids, timeout: 600 })).details as { reason: string }).reason, "ready");
+	assert.equal(readFileSync(join(fx.cwd, "product"), "utf8"), "saved\n");
+	assert.equal(readFileSync(join(fx.cwd, "launches"), "utf8"), "once\n");
+});
+
+async function syntheticPage(seed: number, marks: readonly string[] = []) {
+	const { crc32, deflateSync } = await import("node:zlib");
+	const uint = (n: number) => {
+		const b = Buffer.alloc(4);
+		b.writeUInt32BE(n);
+		return b;
+	};
+	const chunk = (name: string, data: Buffer) => {
+		const body = Buffer.concat([Buffer.from(name), data]);
+		return Buffer.concat([uint(data.length), body, uint(crc32(body))]);
+	};
+	const frame = Buffer.alloc(257 * 256);
+	let state = seed;
+	for (let i = 0; i < frame.length; i++) {
+		state = (Math.imul(state, 1664525) + 1013904223) >>> 0;
+		if (i % 257 !== 0) frame[i] = state >>> 24;
+	}
+	for (const [y, line] of marks.entries())
+		for (const [x, pixel] of [...line].entries()) frame[(y + 4) * 257 + 5 + x] = pixel === "#" ? 0 : 255;
+	return Buffer.concat([
+		Buffer.from("89504e470d0a1a0a", "hex"),
+		chunk("IHDR", Buffer.concat([uint(256), uint(256), Buffer.from([8, 0, 0, 0, 0])])),
+		chunk("IDAT", deflateSync(frame)),
+		chunk("IEND", Buffer.alloc(0)),
+	]);
+}
+test("old evidence stays recoverable across projections and file changes", async (t) => {
+	const fx = makeFixture(t);
+	const png = await syntheticPage(42);
+	const log =
+		"temperature=2 K\n" + "step unchanged\n".repeat(240) + "RETRACTED: counterexample\npending: verify sign\n";
+	const file = join(fx.hostOptions.cwd, "page.png");
+	writeFileSync(file, png);
+	writeFileSync(join(fx.hostOptions.cwd, "trace.log"), log);
+	const command = (name: string, p: Parameters<typeof fauxToolCall>[1], id: string) =>
+		fauxAssistantMessage([fauxToolCall(name, p, { id })], { stopReason: "toolUse" });
+	const { modelRuntime, model } = await createFauxModel(
+		fx,
+		[
+			command("read", { path: "page.png" }, "pic"),
+			command("read", { path: "trace.log" }, "log"),
+			command("write", { path: "note.txt", content: "provisional comparison" }, "save"),
+			command("bash", { command: "echo independent" }, "test"),
+			command("bash", { command: "echo verified" }, "check"),
+			fauxAssistantMessage("done"),
+		],
+		true,
+	);
+	let kernel!: AgentSession;
+	const host = await createRuntimeHost({
+		...fx.hostOptions,
+		productTools: true,
+		includeSubagents: false,
+		includeWebResearch: false,
+		session: { modelRuntime, model, thinkingLevel: "off", tools: ["read", "write", "bash"] },
+		onSessionReady: (s) => {
+			kernel = s;
+		},
+	});
+	t.after(() => host.dispose());
+	await host.runtime.session.prompt("Keep units in K", { origin: "direct-human" });
+	const raw = kernel.messages;
+	const before = JSON.stringify(raw);
+	const measure = (list: typeof raw) => {
+		const body = JSON.stringify(list);
+		return [
+			Buffer.byteLength(body),
+			body.split(png.toString("base64")).length - 1,
+			body.split("step unchanged").length - 1,
+		];
+	};
+	const prior = raw.filter((m) => m.role === "toolResult");
+	assert.equal(prior.length, 5);
+	for (const m of prior) assert.ok(!m.isError, JSON.stringify(m.content).slice(0, 120));
+	const project = kernel.agent.transformContext!;
+	for (const [i, m] of prior.entries()) {
+		const input = raw.slice(0, raw.indexOf(m) + 1);
+		const out = await project(input);
+		const base = measure(input),
+			now = measure(out);
+		t.diagnostic("bytes,image,log " + base.join(",") + " -> " + now.join(","));
+		assert.deepEqual(
+			out.map((x) => x.role),
+			input.map((x) => x.role),
+		);
+		if (i < 2) assert.deepEqual(base, now);
+		else {
+			assert.equal(now[1], 0);
+			assert.equal(now[2], 1);
+			for (const word of [
+				"page.png",
+				"pic",
+				"temperature=2 K",
+				"RETRACTED: counterexample",
+				"pending: verify sign",
+				"x240",
+				"Keep units in K",
+			])
+				assert.ok(JSON.stringify(out).includes(word), word);
+			assert.deepEqual(await project(input), out);
+		}
+	}
+	assert.equal(JSON.stringify(raw), before);
+	const back = await host.runtime.executeTool("read", { path: file });
+	assert.ok(JSON.stringify(back.content).includes(png.toString("base64")));
+	writeFileSync(file, "changed");
+	assert.equal(measure(await project(raw))[1], 1);
+});
+
+test("image comparisons retain selected pages and resolve reviewed images before any write", async (t) => {
+	const { createServer } = await import("node:http");
+	const fx = makeFixture(t);
+	const legend = ["######  # #", "           ", "# # #   ## "];
+	// E with superscript 2 and subscript i, and a deliberately incomplete first crop.
+	const formula = [
+		"     ###",
+		"       #",
+		"###  ###",
+		"#    #  ",
+		"###  ###",
+		"#       ",
+		"###  #  ",
+		"        ",
+		"     #  ",
+		"     #  ",
+	];
+	const marks = [legend, formula, [...legend, ...formula], legend, formula.slice(0, 6), formula];
+	const names = ["overview", "equation", "context", "key", "partial", "detail"].map((s) => s + ".png");
+	const pixels = await Promise.all(
+		marks.map(async (pattern, i) => {
+			const png = await syntheticPage(i + 70, pattern);
+			writeFileSync(join(fx.cwd, names[i]!), png);
+			return png.toString("base64");
+		}),
+	);
+	writeFileSync(join(fx.cwd, "body.txt"), "caption: compare line styles, indices and exponents");
+	let focus = false;
+	const seen: number[][] = [];
+	let bytes = 0,
+		imageBytes = 0;
+	const server = createServer(async (req, res) => {
+		const chunks: Buffer[] = [];
+		for await (const chunk of req) chunks.push(Buffer.from(chunk));
+		const body = Buffer.concat(chunks);
+		const json = body.toString("utf8");
+		const images = [...json.matchAll(/data:image\/png;base64,([a-zA-Z0-9+/=]+)/g)].map((m) => m[1]!);
+		seen.push(images.map((data) => pixels.indexOf(data)));
+		const n = seen.length;
+		if (n <= 22) {
+			bytes += body.length;
+			imageBytes += images.reduce((sum, s) => sum + s.length, 0);
+		}
+		// Replay a measured sequence of page and region reads. Other
+		// steps use the same local text fixture in both runs.
+		const index = [7, 8, 9, 12, 14, 16].indexOf(n);
+		const reviewed = focus ? (n === 12 ? [names[0], names[1]] : n === 14 ? [names[2]] : undefined) : undefined;
+		const params =
+			n === 18
+				? { path: "report.txt", content: "cross-check complete" }
+				: {
+						path: n === 23 ? names[1] : (names[index] ?? "body.txt"),
+						...(reviewed ? { reviewedImages: reviewed } : {}),
+					};
+		const stop = n === 22 || n >= 24;
+		const delta = stop
+			? { role: "assistant", content: "done" }
+			: {
+					role: "assistant",
+					tool_calls: [
+						{
+							index: 0,
+							id: "op" + n,
+							type: "function",
+							function: { name: n === 18 ? "write" : "read", arguments: JSON.stringify(params) },
+						},
+					],
+				};
+		res.writeHead(200, { "Content-Type": "text/event-stream" });
+		for (const [part, finish_reason] of [
+			[delta, null],
+			[{}, stop ? "stop" : "tool_calls"],
+		])
+			res.write(
+				"data: " +
+					JSON.stringify({
+						id: "fixture",
+						object: "chat.completion.chunk",
+						model: "vision",
+						choices: [{ index: 0, delta: part, finish_reason }],
+					}) +
+					"\n\n",
+			);
+		res.end("data: [DONE]\n\n");
+	});
+	await new Promise<void>((done) => server.listen(0, "127.0.0.1", done));
+	t.after(() => {
+		server.closeAllConnections();
+		server.close();
+	});
+	const address = server.address();
+	assert.ok(address && typeof address !== "string");
+	const modelsPath = join(fx.agentDir, "models.json"),
+		authPath = join(fx.agentDir, "auth.json");
+	writeFileSync(authPath, JSON.stringify({ fixture: { type: "api_key", key: "local-only" } }));
+	writeFileSync(
+		modelsPath,
+		JSON.stringify({
+			providers: {
+				fixture: {
+					api: "openai-completions",
+					baseUrl: "http://127.0.0.1:" + address.port + "/v1",
+					models: [
+						{ id: "vision", name: "vision", input: ["text", "image"], contextWindow: 256000, maxTokens: 4096 },
+					],
+				},
+			},
+		}),
+	);
+	const modelRuntime = await ModelRuntime.create({ authPath, modelsPath, allowModelNetwork: false });
+	await modelRuntime.refresh({ allowNetwork: false });
+	const model = modelRuntime.getModel("fixture", "vision");
+	assert.ok(model);
+	let base = 0;
+	for (focus of [false, true]) {
+		seen.length = 0;
+		bytes = 0;
+		imageBytes = 0;
+		let kernel!: AgentSession;
+		const host = await createRuntimeHost({
+			...fx.hostOptions,
+			productTools: true,
+			skillsEnabled: false,
+			includeWebResearch: false,
+			includeSubagents: false,
+			session: { modelRuntime, model, thinkingLevel: "off", tools: ["read", "write"] },
+			onSessionReady: (s) => {
+				kernel = s;
+			},
+		});
+		t.after(() => host.dispose());
+		await host.runtime.session.prompt("Compare the caption and subscripts", { origin: "direct-human" });
+		t.diagnostic(
+			JSON.stringify({
+				focus,
+				requests: seen.length,
+				images: seen.flat().length,
+				imageBytes,
+				bytes,
+				series: seen.map((x) => x.length),
+			}),
+		);
+		assert.match(host.runtime.systemPrompt, /quick paper reads/);
+		assert.equal(seen.length, 22);
+		assert.ok(!seen.flat().includes(-1), "every transmitted PNG must match an original");
+		assert.deepEqual(seen[9], [0, 1, 2]);
+		assert.deepEqual(seen.slice(18), [[], [], [], []]);
+		if (!focus) {
+			base = bytes;
+			assert.equal(seen.flat().length, 42);
+			continue;
+		}
+		assert.deepEqual(seen[12], [2, 3]);
+		assert.deepEqual(seen[14], [3, 4]);
+		assert.deepEqual(seen[16], [3, 4, 5]);
+		assert.equal(seen.flat().length, 26);
+		assert.ok(bytes < base);
+		const raw = kernel.messages;
+		const end = raw.findIndex((m) => m.role === "toolResult" && m.toolCallId === "op12");
+		const batch = raw.slice(0, end + 1);
+		const before = JSON.stringify(batch);
+		const projected = JSON.stringify(await kernel.agent.transformContext!(batch));
+		assert.ok(
+			projected.includes("Prior image op7") && projected.includes("overview.png") && !projected.includes(pixels[0]!),
+		);
+		assert.equal(JSON.stringify(batch), before);
+		const page = batch.find((m) => m.role === "toolResult" && m.toolCallId === "op7");
+		const crop = batch.at(-1);
+		assert.ok(page?.role === "toolResult" && crop?.role === "toolResult");
+		const project = kernel.agent.transformContext!;
+		const parallel = [
+			fauxAssistantMessage(
+				[
+					fauxToolCall("read", { path: names[0]! }, { id: "op7" }),
+					fauxToolCall("read", { path: names[3]!, reviewedImages: [names[0]!] }, { id: "op12" }),
+				],
+				{ stopReason: "toolUse" },
+			),
+			page,
+			crop,
+		];
+		assert.ok(JSON.stringify(await project(parallel)).includes(pixels[0]!));
+		const failed = [...batch.slice(0, -1), { ...crop, isError: true }];
+		assert.ok(JSON.stringify(await project(failed)).includes(pixels[0]!));
+		const text = await host.runtime.executeTool("read", { path: "body.txt", reviewedImages: [names[0]] });
+		assert.ok(!JSON.stringify(text.details).includes("reviewedImages"));
+		assert.equal(
+			(await host.runtime.executeTool("read", { path: "body.txt", reviewedImages: [false] })).isError,
+			true,
+		);
+		await host.runtime.session.prompt("Inspect the full equation page again", { origin: "direct-human" });
+		assert.deepEqual(seen[23], [1]);
+		writeFileSync(join(fx.cwd, names[0]!), "changed");
+		assert.ok(JSON.stringify(await kernel.agent.transformContext!(batch)).includes(pixels[0]!));
+	}
 });

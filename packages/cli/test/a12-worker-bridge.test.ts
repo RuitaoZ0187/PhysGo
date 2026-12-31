@@ -273,6 +273,7 @@ runSubagentWorker({
     if (!captured) {
       captured = true;
       writeFileSync(${JSON.stringify(inspectPath)}, JSON.stringify({
+        blind:req.blind?{prompt:host.runtime.systemPrompt,read:await host.runtime.executeTool("read",{path:"prior.txt"}).then(r=>r.content,()=>[]),calc:await host.runtime.executeTool("bash",{command:"cd blind-check && test ! -f ../prior.txt && gcc original.c -o solve && ./solve > evidence && cat evidence"})}:undefined,
         listed: req.task==="P1" && host.runtime.activeToolNames.includes("session_search") ? (await host.runtime.executeTool("session_search",{op:"list",sessionId:"prior"})).content[0].text : undefined,
         denied: req.task==="P1" ? await host.runtime.executeTool("subagent",{role:"worker",task:"nested"}).then(r=>!!r.isError,()=>true):undefined,
         history: host.runtime.activeToolNames.includes("session_search") ? (await host.runtime.executeTool("session_search",{op:"search",query:"MAIN_HISTORY_PROBE"})).content[0].text : undefined,
@@ -698,6 +699,7 @@ const faux = fauxProvider({ models: [{ id: "test", contextWindow: 128000, maxTok
 faux.setResponses([
   fauxAssistantMessage([fauxToolCall("todo_write", { todos: [{ content: "child todo", status: "in_progress", waiting_reason: "user" }] }, { id: "c-todo" })], { stopReason: "toolUse" }),
   fauxAssistantMessage([fauxToolCall("ask_user_question", { questions: [{ id: "q1", question: "Pick one", options: [{ label: "Option A" }, { label: "Option B" }] }] }, { id: "c-ask" })], { stopReason: "toolUse" }),
+  fauxAssistantMessage([fauxToolCall("bash", { command: "echo $OMP_NUM_THREADS > worker-threads" }, { id: "c-env" })], { stopReason: "toolUse" }),
   fauxAssistantMessage([fauxToolCall("write", { path: "child-artifact.txt", content: "from child" }, { id: "c-write" })], { stopReason: "toolUse" }),
   fauxAssistantMessage([fauxToolCall("write", { path: "../escape.txt", content: "must not escape" }, { id: "c-escape" })], { stopReason: "toolUse" }),
   (ctx) => {
@@ -767,7 +769,7 @@ runSubagentWorker({ createRuntime: (req) => createWorkerRuntime(req, runtime) })
 		agentDir: agent,
 		homeDir: home,
 		tmpDir: tmp,
-		env: { HOME: home, TMPDIR: tmp, PATH: "/usr/bin:/bin", PI_CODING_AGENT_DIR: agent },
+		env: { HOME: home, TMPDIR: tmp, PATH: "/usr/bin:/bin", PI_CODING_AGENT_DIR: agent, OMP_NUM_THREADS: "3" },
 		productTools: true,
 		probeSandbox: () => ({ ok: true, message: "synthetic fixture" }),
 		questionPort,
@@ -841,6 +843,7 @@ runSubagentWorker({ createRuntime: (req) => createWorkerRuntime(req, runtime) })
 			"Option A,Option B",
 		);
 
+		assert.equal(readFileSync(join(workspace, "worker-threads"), "utf8").trim(), "3");
 		assert.equal(readFileSync(join(workspace, "child-artifact.txt"), "utf8"), "from child");
 		assert.equal(existsSync(join(root, "escape.txt")), false);
 		// With the integrated A04 permission stage, the outside-workspace write is
@@ -1231,4 +1234,36 @@ test("A12 read-only workflow worker starts with its registered read-only tool se
 	} finally {
 		await host.shutdown?.();
 	}
+});
+
+test("blind material worker compiles original inputs without workspace rules, old results or memory", async (t) => {
+	const fx = makeBridgeFixture(t);
+	const inspect = join(fx.root, "blind.json");
+	writeFileSync(fx.worker, inspectionWorkerSource(inspect));
+	writeFileSync(join(fx.workspace, "AGENTS.md"), "WITHDRAWN_PROBE");
+	writeFileSync(join(fx.workspace, "prior.txt"), "WITHDRAWN_PROBE");
+	const dir = join(fx.workspace, "blind-check");
+	mkdirSync(dir);
+	writeFileSync(join(dir, "original.c"), '#include <stdio.h>\nint main(void){printf("%d",6*7);}\n');
+	const host = createSubagentProcessHost(makeHostOptions(fx, { readyTimeoutMs: 6000 }));
+	t.after(() => host.shutdown?.());
+	let status = "";
+	host.onEvent?.((e) => {
+		if (e.type === "status" && e.status !== "running") status = e.status + " " + e.summary;
+	});
+	const handle = await host.spawn({
+		...startRequest("worker-1", "calculate"),
+		contextMode: "clean",
+		blind: { directory: "blind-check", files: ["original.c"] },
+		route: { provider: "faux", model: "test", thinking: "off" },
+	});
+	await waitFor(() => !!status, 10000);
+	assert.match(status, /idle/);
+	const text = readFileSync(inspect, "utf8");
+	assert.doesNotMatch(text, /WITHDRAWN_PROBE/);
+	const data = JSON.parse(text);
+	assert.deepEqual(data.tools.sort(), ["bash", "edit", "read", "write"]);
+	assert.equal(data.blind.calc.details?.exitCode, 0, JSON.stringify(data.blind.calc));
+	assert.equal(readFileSync(join(dir, "evidence"), "utf8"), "42");
+	await handle.stop?.();
 });

@@ -1,6 +1,6 @@
 {
 	"name": "@physgo/runtime",
-	"version": "0.1.1",
+	"version": "0.1.2",
 	"private": true,
 	"type": "module",
 	"description": "PhysGoAgent host runtime wrapping the Pi kernel without the Pi extension host",
@@ -13,7 +13,7 @@
 	},
 	"dependencies": {
 		"@earendil-works/pi-coding-agent": "1.10.0",
-		"@physgo/contracts": "0.1.1",
+		"@physgo/contracts": "0.1.2",
 		"@earendil-works/pi-ai": "1.10.0"
 	},
 	"scripts": {

@@ -334,7 +334,7 @@ export type FileWriteObserver = (
 
 export interface ToolExecutionContext {
 	/** Direct calls only. The host can transfer ownership to an active job manager after authorization. */
-	readonly bashHandoff?: { readonly deadline?: number; readonly signal?: AbortSignal };
+	readonly bashHandoff?: { readonly name?: string; readonly deadline?: number; readonly signal?: AbortSignal };
 	readonly onFileWrite?: FileWriteObserver;
 	/** Host-only job flag. Never inferred from model tool arguments. */
 	readonly background?: boolean;

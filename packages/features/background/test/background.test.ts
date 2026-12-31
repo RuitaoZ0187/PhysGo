@@ -276,3 +276,46 @@ test("background tool reports consistent status for synchronous runner errors an
 	assert.match(emptyStatus.content[0]?.text ?? "", /No background jobs\./);
 	manager.shutdown();
 });
+
+test("wait handles early, simultaneous, failed, interrupted and remote observations by owner", async () => {
+	let n = 0;
+	const manager = new BackgroundManager({
+		sendMessage: () => {},
+		queryRemote: async () => {
+			if (!n++) throw Error("offline");
+			return { status: "exited", exitCode: 0, output: "verified" };
+		},
+	});
+	const owner = { ownerSessionId: "s", cwd: "/workspace" };
+	try {
+		const first = Promise.withResolvers<BackgroundRunOutcome>(),
+			second = Promise.withResolvers<BackgroundRunOutcome>();
+		const a = manager.start("a", undefined, () => first.promise, owner),
+			b = manager.start("b", undefined, () => second.promise, owner);
+		const abort = new AbortController();
+		const pending = manager.wait([a, b], "all", "s", abort.signal);
+		abort.abort();
+		assert.equal(await pending, "interrupted");
+		assert.equal(a.status, "running");
+		assert.equal(b.status, "running");
+		const any = manager.wait([a, b], "any", "s");
+		const all = manager.wait([a, b], "all", "s");
+		first.resolve({ exitCode: 0, text: "ok" });
+		assert.equal(await any, "ready");
+		assert.equal(await manager.wait([a], "all", "s"), "ready");
+		assert.equal(await manager.wait([a], "all", "other"), "interrupted");
+		second.resolve({ exitCode: 7, text: "bad" });
+		assert.equal(await all, "blocked");
+		const remote = manager.trackRemote("remote1", "solve", owner);
+		assert.equal(await manager.wait([remote], "all", "s"), "blocked");
+		assert.equal(remote.status, "unknown");
+		assert.equal(await manager.wait([remote], "all", "s"), "ready");
+		assert.equal(remote.output, "verified");
+		assert.equal(n, 2);
+		const c = manager.start("c", undefined, async () => ({ exitCode: 0, text: "c" }), owner);
+		const d = manager.start("d", undefined, async () => ({ exitCode: 0, text: "d" }), owner);
+		assert.equal(await manager.wait([c, d], "all", "s"), "ready");
+	} finally {
+		manager.shutdown();
+	}
+});

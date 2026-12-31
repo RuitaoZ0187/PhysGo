@@ -14,7 +14,7 @@ import {
 } from "./host/config.ts";
 import { inputDigest } from "./host/contract.ts";
 import { applyGuidance } from "./host/tool-guidance.ts";
-import { STANDALONE_APPLY_DESCRIPTION, WORKFLOW_APPLY_TOOL_PARAMETERS } from "./host/tool-schema.ts";
+import { WORKFLOW_APPLY_TOOL_PARAMETERS } from "./host/tool-schema.ts";
 import { createWorkflowHostRuntime, executeWorkflowApplyTool, previewSshAuthorization } from "./host/tools.ts";
 import { localPort } from "./local-port.ts";
 
@@ -116,9 +116,8 @@ export function makeApply(
 				},
 				payload: {
 					...WORKFLOW_APPLY_TOOL_PARAMETERS.properties.payload,
-					description: options.standalone
-						? STANDALONE_APPLY_DESCRIPTION
-						: WORKFLOW_APPLY_TOOL_PARAMETERS.properties.payload.description,
+					description:
+						"Closed per operation. Ask workflow_read op=help query=apply or apply/operation for fields. No host identity, roots or approval. Flat operations omit payload.",
 				},
 			},
 		},

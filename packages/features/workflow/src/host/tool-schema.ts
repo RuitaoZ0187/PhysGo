@@ -220,3 +220,51 @@ export const WORKFLOW_APPLY_TOOL_PARAMETERS = {
 		},
 	},
 } as const;
+
+/** Keep full operation contracts locally available without retransmitting the manual. */
+export const COMPACT_READ_PARAMETERS = {
+	...WORKFLOW_READ_TOOL_PARAMETERS,
+	properties: {
+		...WORKFLOW_READ_TOOL_PARAMETERS.properties,
+		op: {
+			...WORKFLOW_READ_TOOL_PARAMETERS.properties.op,
+			enum: [...WORKFLOW_READ_TOOL_PARAMETERS.properties.op.enum, "help"],
+		},
+		payload: {
+			type: "object",
+			description:
+				"Closed per operation. For fields use op=help query=read or apply, optionally append /operation. Flat requests omit payload.",
+		},
+	},
+};
+
+export function workflowHelp(query: unknown, standalone: boolean, allowApply: boolean) {
+	if (typeof query !== "string") return;
+	const [mode, op, ...extra] = query.split("/");
+	if (extra.length || !["read", "apply"].includes(mode!) || (!allowApply && mode === "apply")) return;
+	const read = mode === "read";
+	const ops: readonly string[] = read
+		? WORKFLOW_READ_TOOL_PARAMETERS.properties.op.enum
+		: standalone
+			? ["manuscript", "connector", "maintain"]
+			: WORKFLOW_APPLY_TOOL_PARAMETERS.properties.op.enum;
+	if (op !== undefined && !ops.includes(op)) return;
+	const full = read
+		? WORKFLOW_READ_TOOL_PARAMETERS.properties.payload.description
+		: standalone
+			? STANDALONE_APPLY_DESCRIPTION
+			: WORKFLOW_APPLY_TOOL_PARAMETERS.properties.payload.description;
+	const lines = full.split("\n");
+	const focus = op
+		? lines.filter(
+				(line, i) =>
+					i === 0 ||
+					line.includes(op) ||
+					(op === "record" && line.startsWith("  *")) ||
+					(op === "run_plan" && line.includes("run-plan")) ||
+					line.includes("flat ") ||
+					line.includes("Flat "),
+			)
+		: lines;
+	return "Available " + mode + " operations: " + ops.join(", ") + "\n" + (focus.length > 1 ? focus.join("\n") : full);
+}

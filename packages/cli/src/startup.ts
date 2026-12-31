@@ -3,7 +3,7 @@ import { resolve } from "node:path";
 import { type AgentSession, buildInitialMessage, runPrintMode, runRpcMode } from "@earendil-works/pi-coding-agent";
 import type { BackgroundFeature } from "@physgo/background";
 import type { CommandNoticeLevel } from "@physgo/contracts";
-import { NOOP_NOTIFICATION_PORT, UNAVAILABLE_QUESTION_PORT } from "@physgo/contracts";
+import { UNAVAILABLE_QUESTION_PORT } from "@physgo/contracts";
 import { type Runtime, redactRuntimeErrorText } from "@physgo/runtime";
 import type { RuntimeHost } from "./host.ts";
 import { resolveSkill, unknownWorkflowCommand } from "./kernel-commands.ts";
@@ -88,11 +88,14 @@ export async function drainBashJobs(
 		exitCode: number | null;
 		stopReason?: string;
 	}) => void,
+	previous?: ReadonlySet<string>,
 ) {
 	const feature = host.features.find((f): f is BackgroundFeature => f.id === "background" && "manager" in f);
 	if (!feature) return;
 	const manager = feature.manager;
-	const jobs = manager.jobsForSession(host.runtime.session.id).filter((j) => j.handedOff);
+	const jobs = manager
+		.jobsForSession(host.runtime.session.id)
+		.filter((j) => !j.remoteJobId && !j.detached && (previous ? !previous.has(j.id) : j.handedOff));
 	if (!jobs.length) return;
 	await new Promise<void>((resolve) => {
 		const check = () => {
@@ -165,7 +168,22 @@ export async function runStartup(
 				},
 			},
 			questionPort: UNAVAILABLE_QUESTION_PORT,
-			notificationPort: NOOP_NOTIFICATION_PORT,
+			notificationPort: {
+				async notify(message) {
+					// Attached completions have a structured stdout event in drainBashJobs.
+					const details = message.details as
+						| { reason?: string; remoteJobId?: string; detached?: boolean }
+						| undefined;
+					if (
+						message.source === "background" &&
+						details?.reason === "finished" &&
+						!details.detached &&
+						!details.remoteJobId
+					)
+						return;
+					line(message.source + " (untrusted): " + message.content);
+				},
+			},
 		}),
 		bind(host, session) {
 			boundHost = host;
@@ -297,6 +315,8 @@ export async function runManagedPrint(
 	dispose: () => Promise<void>,
 	input: { initialMessage?: string; messages: string[]; mode: "text" | "json" },
 ) {
+	const manager = host.features.find((f): f is BackgroundFeature => f.id === "background" && "manager" in f)?.manager;
+	const previous = new Set(manager?.jobsForSession(host.runtime.session.id).map((j) => j.id));
 	const receipts: string[] = [];
 	let promptsLeft = input.messages.length + (input.initialMessage ? 1 : 0);
 	const code = await runPrintMode(
@@ -307,19 +327,23 @@ export async function runManagedPrint(
 			async prompt(text) {
 				await prompt(host.runtime, text);
 				if (--promptsLeft === 0)
-					await drainBashJobs(host, (event) => {
-						if (input.mode === "json") receipts.push(serializePrintEvent(event));
-						else
-							process.stderr.write(
-								"Background job " +
-									event.jobId +
-									" " +
-									event.status +
-									" (" +
-									(event.stopReason ?? "unknown") +
-									")\n",
-							);
-					});
+					await drainBashJobs(
+						host,
+						(event) => {
+							if (input.mode === "json") receipts.push(serializePrintEvent(event));
+							else
+								process.stderr.write(
+									"Background job " +
+										event.jobId +
+										" " +
+										event.status +
+										" (" +
+										(event.stopReason ?? "unknown") +
+										")\n",
+								);
+						},
+						previous,
+					);
 			},
 			errorText: (err) => redactRuntimeErrorText(err),
 			serialize: serializePrintEvent,

@@ -32,6 +32,7 @@ function createHarness(
 		interactive?: Parameters<typeof createSubagentsFeature>[0]["interactive"];
 		gateContext?: Parameters<typeof createSubagentsFeature>[0]["gateContext"];
 		maxRunning?: number;
+		parentCost?: () => number;
 		runStatus?: (status: string) => void;
 		readOnly?: boolean;
 		withHost?: boolean;
@@ -131,6 +132,7 @@ function createHarness(
 		},
 	} as unknown as FeatureContext;
 	const feature = createSubagentsFeature({
+		parentCost: options.parentCost,
 		...(options.runStatus ? { runDispatch: () => options.runStatus! } : {}),
 		...(options.readOnly ? { readOnly: true } : {}),
 		agentDir: "/tmp/subagents-agent",
@@ -397,6 +399,7 @@ test("subagents codex manual gate fails closed and consumes one-time TUI approva
 		// Same route/mode/context reuses the idle codex agent only after fresh approval.
 		approved.emit({ type: "status", alias: "codex-1", status: "idle" });
 		const reused = await approved.call("subagent", {
+			reuse: true,
 			role: "codex",
 			task: "follow up task",
 			task_mode: "evidence",
@@ -548,6 +551,7 @@ test("subagents enforces maxRunning, reuses idle agents, emits wakes and paginat
 		harness.emit({ type: "status", alias: "worker-2", status: "idle", summary: "second done" });
 		assert.equal(harness.notifications.length, 2);
 		const reused = await harness.call("subagent", {
+			reuse: true,
 			role: "worker",
 			task: "reuse task",
 			task_mode: "artifact",
@@ -759,6 +763,8 @@ test("subagents deduplicates terminal notifications and clones bounded outcome/s
 		const failedDetails = harness.notifications[1]?.details as { summary?: string };
 		assert.equal((failedDetails.summary ?? "").length, 4_000);
 		assert.equal(failedDetails.summary?.endsWith("…"), true);
+		const full = await harness.call("list_agents", { aliases: ["worker-1"], full: true });
+		assert.ok(full.content[0]!.text.includes("x".repeat(5000)));
 		harness.emit({ type: "status", alias: "worker-1", status: "failed", summary: "duplicate failed" });
 		assert.equal(harness.notifications.length, 2);
 
@@ -921,6 +927,7 @@ test("subagents revalidates maxRunning after codex approval and fails closed on 
 		reuseRace.emit({ type: "status", alias: "codex-1", status: "idle" });
 		deferReuse = true;
 		const pendingReuse = reuseRace.call("subagent", {
+			reuse: true,
 			role: "codex",
 			task: "race reuse",
 			task_mode: "evidence",
@@ -1369,6 +1376,74 @@ test("A failed stop keeps the agent handle and status so the stop can be retried
 		const retried = h.feature.list().find((agent) => agent.alias === "worker-1");
 		assert.equal(retried?.status, "offline");
 		assert.equal(retried?.stopped, true);
+	} finally {
+		await h.feature.dispose?.();
+	}
+});
+
+test("unlabelled clean starts fresh; waits consume terminal versions without another wake", async () => {
+	const h = createHarness({});
+	try {
+		const params = { role: "worker", task: "independent", task_mode: "evidence", context_mode: "clean" };
+		const first = parse(await h.call("subagent", params));
+		assert.equal(first.reused, false);
+		h.emit({ type: "status", alias: first.alias, status: "idle", terminal: "completed", summary: "old" });
+		const second = parse(await h.call("subagent", params));
+		assert.equal(second.reused, false);
+		assert.notEqual(first.alias, second.alias);
+		const dependency = h.call("list_agents", { aliases: [first.alias, second.alias], waitFor: "all" });
+		h.emit({
+			type: "status",
+			alias: second.alias,
+			status: "idle",
+			terminal: "completed",
+			summary: "fresh",
+			tools: ["bash"],
+		});
+		const result = parse(await dependency);
+		assert.equal(result.reason, "ready");
+		assert.equal(result.agents[1].summary, "fresh");
+		assert.deepEqual(result.agents[1].tools, ["bash"]);
+		assert.equal((h.notifications.at(-1)?.details as { wake?: boolean })?.wake, false);
+		assert.equal(parse(await h.call("list_agents", { aliases: [first.alias], waitFor: "any" })).reason, "ready");
+	} finally {
+		await h.feature.dispose?.();
+	}
+});
+
+test("cumulative child costs replace earlier frames in the main plus live pool estimate", async () => {
+	const h = createHarness({ parentCost: () => 2 });
+	try {
+		const { alias } = parse(
+			await h.call("subagent", { role: "worker", task: "cost", task_mode: "evidence", context_mode: "clean" }),
+		);
+		for (const cost of [1, 1, 3]) h.emit({ type: "status", status: "idle", alias, terminal: "completed", cost });
+		const result = parse(await h.call("list_agents", {}));
+		assert.deepEqual(result.estimatedCosts, { main: 2, children: 3, total: 5, pending: [] });
+		assert.equal(result.agents[0].estimatedSessionCost, 3);
+	} finally {
+		await h.feature.dispose?.();
+	}
+});
+
+test("timed alias dependencies leave the run alive, then follow its new version", async () => {
+	const h = createHarness();
+	try {
+		const { alias } = parse(
+			await h.call("subagent", { role: "worker", task: "estimate", task_mode: "evidence", context_mode: "clean" }),
+		);
+		const wait = () => h.call("list_agents", { aliases: [alias], timeout: 0.03 });
+		const partial = parse(await wait());
+		assert.equal(partial.reason, "timeout");
+		assert.equal(partial.agents[0].status, "running");
+		h.emit({ type: "status", alias, status: "idle", terminal: "completed", summary: "first" });
+		const done = parse(await wait());
+		assert.equal(done.reason, "ready");
+		await h.call("send_message", { to: alias, mode: "followup", message: "verify" });
+		h.emit({ type: "status", alias, status: "idle", terminal: "completed", summary: "second" });
+		const next = parse(await wait());
+		assert.notEqual(done.agents[0].resultVersion, next.agents[0].resultVersion);
+		assert.equal(next.agents[0].summary, "second");
 	} finally {
 		await h.feature.dispose?.();
 	}

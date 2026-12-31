@@ -67,6 +67,7 @@ function bashOutcome(result: ToolResult) {
 	const details = result.details as
 		| {
 				exitCode?: unknown;
+				scientificFailure?: unknown;
 				code?: unknown;
 				timedOut?: unknown;
 				stopReason?: unknown;
@@ -91,7 +92,9 @@ function bashOutcome(result: ToolResult) {
 						/timeout:\d+|\[nestedTool:TIMEOUT\]|timed out/i.test(text)
 					? "timeout"
 					: undefined;
-		if (candidate !== undefined) stopReason = candidate;
+		if (details?.code === "DENIED" || /^\[(?:permission:|nestedTool:(?:DENIED|PERMISSION))/i.test(text))
+			stopReason = "denied";
+		else if (candidate !== undefined) stopReason = candidate;
 	} else if (typeof details?.stopReason === "string" && details.stopReason.trim()) {
 		stopReason = details.stopReason.trim();
 	}
@@ -103,6 +106,7 @@ function bashOutcome(result: ToolResult) {
 		text,
 		isError,
 		exitCode,
+		...(details?.scientificFailure === true ? { scientificFailure: true } : {}),
 		...(stopReason === undefined ? {} : { stopReason }),
 		...(fullOutputPath === undefined ? {} : { fullOutputPath }),
 	};
@@ -282,6 +286,13 @@ export function createBackgroundFeature(options: BackgroundFeatureOptions = {}):
 			context.tools.register(
 				createBackgroundToolRegistration({
 					manager,
+					onBranch(job) {
+						return (
+							!sessionInfoFromContext ||
+							!job.branchLeafId ||
+							registeredSession?.getBranch().some((e) => e.id === job.branchLeafId) === true
+						);
+					},
 					resolveOwner(toolContext) {
 						const base = resolveFeatureOwner();
 						if (!sessionInfoFromContext) {
@@ -308,7 +319,7 @@ export function createBackgroundFeature(options: BackgroundFeatureOptions = {}):
 						}
 						const result = await executor(
 							"bash",
-							{ command },
+							{ command, ...(runOptions.timeout ? { timeout: runOptions.timeout } : {}) },
 							{
 								signal: runOptions.signal,
 								timeoutMs: jobTimeoutMs,

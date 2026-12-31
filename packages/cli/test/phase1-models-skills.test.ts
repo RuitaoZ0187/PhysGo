@@ -10,7 +10,7 @@ import { createRuntimeHost } from "../src/host.ts";
 import { createNativeTuiController } from "../src/native-tui.ts";
 import { openProductSession } from "../src/session-lifecycle.ts";
 import { loadSkillSettings } from "../src/skill-settings.ts";
-import { FakeTerminal, makeHarnessFixture, optionalFeatures } from "./fixtures/workflow-terminal.ts";
+import { FakeTerminal, makeFixture, makeHarnessFixture, optionalFeatures } from "./fixtures/workflow-terminal.ts";
 
 function persistedState(
 	fx: ReturnType<typeof makeHarnessFixture>,
@@ -389,6 +389,7 @@ test("actual provider request carries exactly the active tool names and matching
 	assert.equal(system.includes("physgo-materials"), false);
 	assert.match(system, /\.tmp\//);
 	assert.match(system, /Exit code 0/);
+	assert.match(system, /quick paper reads.*captions.*ambiguity/);
 	assert.equal(
 		/materials_list|materials_status|materials_add|materials_install|materials_uninstall|materials_pull/.test(system),
 		false,
@@ -558,4 +559,73 @@ test("switch applies approved old tool cards before asking for history compactio
 	assert.match(request, /compacted-tool-result/);
 	assert.match(request, /new answer/);
 	assert.doesNotMatch(request, /X{20000}/);
+});
+
+test("research methods stay usable without project initialization and link separate managed instructions", async (t) => {
+	const fx = makeHarnessFixture(t);
+	const host = await createRuntimeHost({ ...fx.hostOptions, ...optionalFeatures, productTools: true });
+	t.after(() => host.dispose());
+	assert.match(host.runtime.systemPrompt, /smallest test.*Scale verification to risk.*Reuse valid evidence/);
+	assert.doesNotMatch(host.runtime.systemPrompt, /workflow_apply op=code|proofMarker|pg-computation-audit/);
+	for (const [name, checks] of Object.entries({
+		computation: [
+			/归一化/,
+			/收敛/,
+			/独立样本/,
+			/后处理/,
+			/干净重建/,
+			/有限采样.*唯一性.*必然性.*不存在性.*已验证范围/,
+		],
+		literature: [/正文/, /图例/, /补充材料/, /原文具体定位/, /纠正/, /适用条件/, /contradicted/],
+		derivation: [/公式/, /独立.*小矩阵/, /单位/, /极限/, /盲推隔离/, /未结/],
+		review: [/反例/, /实际交付版本/, /证据/],
+	})) {
+		const file = host.runtime.skills.find((skill) => skill.name === name)?.filePath;
+		assert.ok(file);
+		const method = await host.runtime.executeTool("read", { path: file });
+		assert.notEqual(method.isError, true);
+		const text = method.content.map((part) => part.text).join("\n");
+		assert.match(text, /普通目录/);
+		assert.match(text, /WORKFLOW\.md/);
+		assert.doesNotMatch(text, /workflow_apply op=|proofMarker|pg-computation-audit|seatPreset/);
+		for (const check of checks) assert.match(text, check);
+		if (name === "computation") {
+			const guide = await host.runtime.executeTool("read", { path: join(dirname(file), "REPORT.md") });
+			assert.notEqual(guide.isError, true);
+			assert.match(JSON.stringify(guide.content), /ROUND_CEILING/);
+		}
+		const managed = await host.runtime.executeTool("read", { path: join(dirname(file), "WORKFLOW.md") });
+		assert.notEqual(managed.isError, true, JSON.stringify(managed));
+		assert.match(JSON.stringify(managed.content), /workflow_apply/);
+	}
+});
+
+test("isolated Workflow reads only catalogued bundled methods and their managed guides outside its root", async (t) => {
+	const fx = makeFixture(t);
+	const work = join(fx.cwd, "work");
+	mkdirSync(work);
+	const host = await createRuntimeHost({
+		...fx.hostOptions,
+		...optionalFeatures,
+		productTools: true,
+		combined: true,
+		workflow: "local",
+		workflowWriteRoot: work,
+	});
+	t.after(() => host.dispose());
+	const file = host.runtime.skills.find((skill) => skill.name === "literature")?.filePath;
+	assert.ok(file);
+	for (const path of [file, join(dirname(file), "WORKFLOW.md")]) {
+		const result = await host.runtime.executeTool("read", { path });
+		assert.notEqual(result.isError, true, JSON.stringify(result));
+		assert.match(JSON.stringify(result.content), /原文/);
+	}
+	const outside = join(fx.root, "SKILL.md");
+	writeFileSync(outside, "PRIVATE_SENTINEL");
+	for (const path of [outside, join(dirname(file), "..", "SOURCES.json")]) {
+		const result = await host.runtime.executeTool("read", { path });
+		assert.equal(result.isError, true);
+		assert.match(JSON.stringify(result), /isolated work root/);
+		assert.doesNotMatch(JSON.stringify(result), /PRIVATE_SENTINEL/);
+	}
 });

@@ -15,6 +15,7 @@ import type {
 	QuestionPort,
 	ToolApprovalPort,
 } from "@physgo/contracts";
+import { scienceCandidates } from "@physgo/permission";
 import type {
 	SubagentChildHandle,
 	SubagentHostEvent,
@@ -307,6 +308,9 @@ export function createSubagentProcessHost(options: SubagentProcessHostOptions): 
 			return typeof value === "string" && value.length > 0 ? value : fallback;
 		};
 		return {
+			...Object.fromEntries(
+				Object.entries(scienceCandidates(sourceEnv)).map(([key, value]) => ["PHYSGO_BASH_" + key, value]),
+			),
 			PATH: pick("PATH", "/usr/bin:/bin"),
 			HOME: homeDir,
 			TMPDIR: taskTmp,
@@ -855,6 +859,14 @@ export function createSubagentProcessHost(options: SubagentProcessHostOptions): 
 					type: "status",
 					alias: record.alias,
 					status: raw.status,
+					...(typeof raw.cost === "number" && Number.isFinite(raw.cost) && raw.cost >= 0
+						? { cost: raw.cost }
+						: {}),
+					...(Array.isArray(raw.tools) &&
+					raw.tools.length <= 256 &&
+					raw.tools.every((t) => typeof t === "string" && t.length <= 128)
+						? { tools: raw.tools }
+						: {}),
 					...(raw.terminal === "completed" || raw.terminal === "aborted" ? { terminal: raw.terminal } : {}),
 					...(summary === undefined
 						? {}
