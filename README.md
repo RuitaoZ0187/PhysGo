@@ -144,3 +144,14 @@ PhysGo 可以直接修改工作区里的文件。使用远程模型时，当前�
 ## 致谢
 
 PhysGo 基于 [Pi](https://github.com/earendil-works/pi) 开发，科研工作流受到 [Get Physics Done](https://github.com/psi-oss/get-physics-done) 启发。详见[组件与许可](REFERENCE.md#组件致谢与许可)。
+
+## 版本更新摘要
+
+### 0.1.2 · 2026-12-31
+
+- 主代理和子代理在隔离工作区中都能使用已配置的科研计算环境。可以让子代理独立复算，再把结果交回主对话。
+- 后台计算完成后会自动回报。主对话可以先做别的工作，需要结果时再等待同一任务。
+- 文献、推导、计算、写作和复核的专业指导与项目管理步骤分开了。临时读一篇论文、验一个公式，也可以直接用相应的 Skill。
+- 读长文时可以引用已经看过的图。报告数值结果时，会提醒模型区分采样点上的观察和需要更多证据的结论。
+
+[完整发布说明与下载](https://github.com/RuitaoZ0187/PhysGo/releases/tag/v0.1.2) · [历史版本](https://github.com/RuitaoZ0187/PhysGo/releases)

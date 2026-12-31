@@ -148,3 +148,14 @@ PhysGo can edit files in your workspace. If you use a remote model, your provide
 ## Acknowledgments
 
 PhysGo is built on [Pi](https://github.com/earendil-works/pi). [Get Physics Done](https://github.com/psi-oss/get-physics-done) inspired the original research workflow. See [components and licenses](REFERENCE.en.md#components-acknowledgments-and-licenses).
+
+## Release highlights
+
+### 0.1.2 · 2026-12-31
+
+- The main agent and subagents can use your configured scientific environment in isolated workspaces. A subagent can independently rerun a calculation and report back to the main conversation.
+- Background jobs report when they finish. You can keep working and wait for the same job when you need its result.
+- Research skills now separate guidance on reading, derivation, computation, writing and review from project management. You can use a skill for a single paper or calculation without setting up a project.
+- When reading long papers, the agent can refer back to figures it has already reviewed. Reporting guidance now distinguishes observations at sampled points from claims that need further evidence.
+
+[Full release notes and downloads](https://github.com/RuitaoZ0187/PhysGo/releases/tag/v0.1.2) · [All releases](https://github.com/RuitaoZ0187/PhysGo/releases)
