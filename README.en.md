@@ -1,8 +1,8 @@
-# PhysGo
+# PhysGo v0.1.2
 
 **Your personal physics agent.**
 
-[简体中文](README.md) · [User guide](REFERENCE.en.md) · [npm](https://www.npmjs.com/package/physgo) · [Releases](https://github.com/RuitaoZ0187/PhysGo/releases)
+[简体中文](README.md) · [User guide](REFERENCE.en.md) · [npm](https://www.npmjs.com/package/physgo) · [Version history](#version-history)
 
 PhysGo is a terminal-based AI assistant for theoretical and computational physics, built on [Pi](https://github.com/earendil-works/pi).
 
@@ -20,8 +20,11 @@ PhysGo runs on Linux x86_64, including WSL2 on Windows. You’ll need Node.js 22
 
 ```bash
 npm install -g physgo
-physgo
+mkdir -p ~/physgo-work
+physgo --cwd ~/physgo-work
 ```
+
+You can also run `physgo` in an existing working directory without setting up a project. Your home directory (`~`) and the filesystem root (`/`) cannot serve as workspaces.
 
 On first launch, use `/login` to connect a model provider and `/model` to choose a model. For an OpenAI Chat Completions-compatible endpoint, use [`/login custom`](REFERENCE.en.md#models-and-proxies). If PhysGo won’t start, run `physgo doctor` in your shell.
 
@@ -149,13 +152,8 @@ PhysGo can edit files in your workspace. If you use a remote model, your provide
 
 PhysGo is built on [Pi](https://github.com/earendil-works/pi). [Get Physics Done](https://github.com/psi-oss/get-physics-done) inspired the original research workflow. See [components and licenses](REFERENCE.en.md#components-acknowledgments-and-licenses).
 
-## Release highlights
+## Version history
 
-### 0.1.2 · 2026-12-31
-
-- The main agent and subagents can use your configured scientific environment in isolated workspaces. A subagent can independently rerun a calculation and report back to the main conversation.
-- Background jobs report when they finish. You can keep working and wait for the same job when you need its result.
-- Research skills now separate guidance on reading, derivation, computation, writing and review from project management. You can use a skill for a single paper or calculation without setting up a project.
-- When reading long papers, the agent can refer back to figures it has already reviewed. Reporting guidance now distinguishes observations at sampled points from claims that need further evidence.
-
-[Full release notes and downloads](https://github.com/RuitaoZ0187/PhysGo/releases/tag/v0.1.2) · [All releases](https://github.com/RuitaoZ0187/PhysGo/releases)
+- **[v0.1.2](https://github.com/RuitaoZ0187/PhysGo/releases/tag/v0.1.2)** · 2026-12-31 · Main agents and subagents use the same scientific environment settings. Background jobs report completion, and research skills load on demand.
+- **[v0.1.1](https://github.com/RuitaoZ0187/PhysGo/releases/tag/v0.1.1)** · 2026-12-31 · Long Bash commands move to the background without restarting.
+- **[v0.1.0](https://github.com/RuitaoZ0187/PhysGo/releases/tag/v0.1.0)** · 2026-12-30 · First standalone release with a terminal UI, research projects and session resumption.

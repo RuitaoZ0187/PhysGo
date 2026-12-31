@@ -1,8 +1,8 @@
-# PhysGo
+# PhysGo v0.1.2
 
 **Your personal physics agent.**
 
-[English](README.en.md) · [使用参考](REFERENCE.md) · [npm](https://www.npmjs.com/package/physgo) · [Releases](https://github.com/RuitaoZ0187/PhysGo/releases)
+[English](README.en.md) · [使用参考](REFERENCE.md) · [npm](https://www.npmjs.com/package/physgo) · [版本历史](#版本历史)
 
 PhysGo 是一款基于 [Pi](https://github.com/earendil-works/pi) 开发的物理科研 Agent，主要面向理论物理和计算物理研究。
 
@@ -20,8 +20,11 @@ PhysGo 是一款基于 [Pi](https://github.com/earendil-works/pi) 开发的物�
 
 ```bash
 npm install -g physgo
-physgo
+mkdir -p ~/physgo-work
+physgo --cwd ~/physgo-work
 ```
+
+也可以在已有工作目录中直接运行 `physgo`，无需初始化项目。主目录 `~` 和根目录 `/` 不能用作工作区。
 
 首次启动后，用 `/login` 配置模型服务，`/model` 选择模型。已有兼容 OpenAI Chat Completions 的服务，可以用 [`/login custom`](REFERENCE.md#模型和代理)。启动有问题时，在终端运行 `physgo doctor`。
 
@@ -145,13 +148,8 @@ PhysGo 可以直接修改工作区里的文件。使用远程模型时，当前�
 
 PhysGo 基于 [Pi](https://github.com/earendil-works/pi) 开发，科研工作流受到 [Get Physics Done](https://github.com/psi-oss/get-physics-done) 启发。详见[组件与许可](REFERENCE.md#组件致谢与许可)。
 
-## 版本更新摘要
+## 版本历史
 
-### 0.1.2 · 2026-12-31
-
-- 主代理和子代理在隔离工作区中都能使用已配置的科研计算环境。可以让子代理独立复算，再把结果交回主对话。
-- 后台计算完成后会自动回报。主对话可以先做别的工作，需要结果时再等待同一任务。
-- 文献、推导、计算、写作和复核的专业指导与项目管理步骤分开了。临时读一篇论文、验一个公式，也可以直接用相应的 Skill。
-- 读长文时可以引用已经看过的图。报告数值结果时，会提醒模型区分采样点上的观察和需要更多证据的结论。
-
-[完整发布说明与下载](https://github.com/RuitaoZ0187/PhysGo/releases/tag/v0.1.2) · [历史版本](https://github.com/RuitaoZ0187/PhysGo/releases)
+- **[v0.1.2](https://github.com/RuitaoZ0187/PhysGo/releases/tag/v0.1.2)** · 2026-12-31 · 主代理和子代理共享科研环境配置，后台任务自动回报，科研 Skill 按需加载。
+- **[v0.1.1](https://github.com/RuitaoZ0187/PhysGo/releases/tag/v0.1.1)** · 2026-12-31 · 长时间运行的 Bash 命令自动转入后台，原进程继续执行。
+- **[v0.1.0](https://github.com/RuitaoZ0187/PhysGo/releases/tag/v0.1.0)** · 2026-12-30 · 首个独立版本，支持终端对话、科研项目管理和跨会话接续。
