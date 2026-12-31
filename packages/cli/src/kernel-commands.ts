@@ -1,4 +1,5 @@
 import { lstatSync, readFileSync, realpathSync } from "node:fs";
+import { join } from "node:path";
 import type { AgentSession } from "@earendil-works/pi-coding-agent";
 import { buildFallbackInjectionsSnapshot, buildInjectionsSnapshot } from "@physgo/context-view";
 import type { Runtime } from "@physgo/runtime";
@@ -49,16 +50,26 @@ const sections = new Map<string, Record<string, string>>([
 		{ discover: "### discover", ingest: "### ingest", verify: "### verify", synthesize: "### synthesize" },
 	],
 ]);
-function scopedSkill(text: string, item: Runtime["skills"][number]) {
+function scopedSkill(text: string, item: Runtime["skills"][number], runtime: Runtime) {
 	const actions = sections.get(item.name);
 	const args = text.slice(7 + item.name.length).trim();
 	const key = /^--action\s+([a-z]+)(?:\s|$)/.exec(args)?.[1];
 	if (item.source !== "builtin" || !actions || !key || !Object.hasOwn(actions, key)) return text;
 	try {
-		const parts = readFileSync(item.filePath, "utf8")
+		const method = readFileSync(item.filePath, "utf8")
 			.replace(/^---\r?\n[\s\S]*?\r?\n---\r?\n/, "")
-			.trim()
-			.split(/(?=^#{2,3} )/m);
+			.trim();
+		// An explicit managed action needs the shared method and just its section of the bundled guide.
+		const split = item.name === "literature" || item.name === "manuscript";
+		if (split && !runtime.tools.some((tool) => tool.name === "workflow_read")) return text;
+		const guide = join(item.baseDir, "WORKFLOW.md");
+		if (
+			split &&
+			(!lstatSync(guide).isFile() || realpathSync(guide) !== join(realpathSync(item.baseDir), "WORKFLOW.md"))
+		)
+			return text;
+		const source = split ? method + "\n\n" + readFileSync(guide, "utf8") : method;
+		const parts = source.split(/(?=^#{2,3} )/m);
 		const headings = [...new Set(Object.values(actions))];
 		if (!headings.every((h) => parts.filter((p) => p.startsWith(h)).length === 1)) return text;
 		const body = parts.filter((p) => !headings.some((h) => p.startsWith(h) && h !== actions[key])).join("");
@@ -71,7 +82,9 @@ function scopedSkill(text: string, item: Runtime["skills"][number]) {
 			item.baseDir +
 			".\nOnly " +
 			key +
-			". For a different action consult the full SKILL.md first.\n\n" +
+			(split
+				? ". For a different action consult WORKFLOW.md first.\n\n"
+				: ". For a different action consult the full SKILL.md first.\n\n") +
 			body.trim() +
 			"\n</skill>\n\n" +
 			args
@@ -84,7 +97,7 @@ export function resolveSkill(text: string, runtime: Runtime): string | undefined
 	const [skill] = text.slice(7).split(/\s/);
 	if (!skill) return;
 	const item = runtime.skills.find((s) => s.name === skill);
-	if (item) return scopedSkill(text, item);
+	if (item) return scopedSkill(text, item, runtime);
 	const canonical = Object.hasOwn(skillAliases, skill) ? skillAliases[skill] : skill;
 	if (!runtime.skills.some((item) => item.name === canonical)) return;
 	if (skill === canonical) return text;

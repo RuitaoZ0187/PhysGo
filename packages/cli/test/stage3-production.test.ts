@@ -160,7 +160,10 @@ for (const existing of [false, true])
 					properties: { op: { enum: string[] }; payload: { description: string } };
 				};
 				assert.deepEqual(schema.properties.op.enum, ["manuscript", "connector", "maintain"]);
-				const help = schema.properties.payload.description;
+				assert.match(schema.properties.payload.description, /workflow_read op=help query=apply/);
+				const guide = await host.runtime.executeTool("workflow_read", { op: "help", query: "apply" });
+				assert.ok(!guide.isError);
+				const help = JSON.stringify(guide.content);
 				for (const action of [
 					"translate_check",
 					"compile",

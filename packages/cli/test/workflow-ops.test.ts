@@ -6,7 +6,7 @@ import test from "node:test";
 import { seedProject } from "../../features/workflow/test/fixture.ts";
 import { createRuntimeHost } from "../src/host.ts";
 
-test("workflow read role exposes the frozen five operations and flat queries and returns selected negative evidence", async (t) => {
+test("workflow read role exposes the read operations, scoped help and flat queries and returns selected negative evidence", async (t) => {
 	const root = mkdtempSync(join(tmpdir(), "wf-read-"));
 	t.after(() => rmSync(root, { recursive: true, force: true }));
 	const [cwd, agentDir, homeDir, tmpDir] = ["work", "agent", "home", "tmp"].map((d) => join(root, d));
@@ -56,7 +56,13 @@ test("workflow read role exposes the frozen five operations and flat queries and
 		"resolve_record",
 		"save_work_records",
 		"save_work_snapshot",
+		"help",
 	]);
+	const allowed = await host.runtime.executeTool("workflow_read", { op: "help", query: "read" });
+	assert.ok(!allowed.isError);
+	assert.match(JSON.stringify(allowed.content), /inspect/);
+	const blocked = await host.runtime.executeTool("workflow_read", { op: "help", query: "apply" });
+	assert.equal(blocked.isError, true);
 	for (const [op, payload] of [
 		["resume", {}],
 		["inspect", { target: "state" }],

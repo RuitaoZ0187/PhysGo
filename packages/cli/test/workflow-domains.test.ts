@@ -466,10 +466,14 @@ test("W3 non-product host without a terminal port rejects SSH; state repair stay
 		"logic_memory_restore",
 	]);
 	assert.ok(["compile", "backup", "restore"].every((action) => LOCAL_ACTIONS.manuscript.includes(action)));
-	assert.match(properties.payload.description, /logic_memory_apply/);
-	assert.match(properties.payload.description, /compile/);
-	assert.match(properties.payload.description, /not wired in 0\.0\.11/);
-	assert.match(properties.payload.description, /list_plans/);
+	assert.match(properties.payload.description, /workflow_read op=help query=apply/);
+	const guide = await h.host.runtime.executeTool(readTool, { op: "help", query: "apply" });
+	assert.ok(!guide.isError);
+	const help = JSON.stringify(guide.content);
+	assert.match(help, /logic_memory_apply/);
+	assert.match(help, /compile/);
+	assert.match(help, /not wired in 0\.0\.11/);
+	assert.match(help, /list_plans/);
 	const removed = await h.host.runtime.executeTool(applyTool, {
 		op: "materials",
 		payload: { action: "pull", name: "synthetic" },

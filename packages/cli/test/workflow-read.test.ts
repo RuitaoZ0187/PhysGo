@@ -33,6 +33,7 @@ const READ_OPS = [
 	"formal_discussions",
 	"formal_plans",
 	"health",
+	"help",
 	"inspect",
 	"next",
 	"phase",

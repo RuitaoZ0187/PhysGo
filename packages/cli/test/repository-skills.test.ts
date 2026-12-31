@@ -1,6 +1,6 @@
 import assert from "node:assert/strict";
 import { mkdirSync, readFileSync, writeFileSync } from "node:fs";
-import { join } from "node:path";
+import { dirname, join } from "node:path";
 import test from "node:test";
 import { fauxAssistantMessage } from "@earendil-works/pi-ai";
 import { repositorySkillPath } from "@physgo/workflow";
@@ -105,7 +105,13 @@ test("Explicit actions retain common constraints and allow returning to the comp
 		await r.session.prompt(selected, { origin: "direct-human" });
 		assert.ok(seen.includes(required) && !seen.includes(skip));
 		const file = r.skills.find((s) => s.name === skill)!.filePath;
-		const full = readFileSync(file, "utf8");
+		const method = readFileSync(file, "utf8");
+		const managed = skill === "connectors" ? "" : readFileSync(join(dirname(file), "WORKFLOW.md"), "utf8");
+		const full = method + managed;
+		if (managed) {
+			assert.ok(selected.includes(method.slice(method.indexOf("# ")).trim()));
+			assert.ok(managed.includes(required) && managed.includes(skip));
+		}
 		assert.ok(full.includes(skip));
 		t.diagnostic(action + " " + Buffer.byteLength(full) + " -> " + Buffer.byteLength(selected));
 	}
